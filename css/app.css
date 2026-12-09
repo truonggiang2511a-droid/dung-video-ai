@@ -709,3 +709,70 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;margin:0 1px;border:1px so
 .kit-h span{color:var(--acc);font-weight:600}
 .kit-h:first-of-type{margin-top:6px}
 .lib-set{margin:8px 0 2px}
+
+/* ===== Kết nối AI của khách (/connect) + Kho › Tạo bằng AI (9/12) ===== */
+.key-btn{margin-left:auto;display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:9px;border:1px dashed var(--line2);background:transparent;color:var(--tx2);font-size:12px;font-weight:600;white-space:nowrap;max-width:46%;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+.key-btn span{overflow:hidden;text-overflow:ellipsis}
+.key-btn:hover{border-color:var(--accbd);color:var(--tx)}
+.key-btn.on{border-style:solid;border-color:var(--accbd);background:var(--accbg);color:var(--acc)}
+.keys-card{max-width:520px}
+.keys-card h5{margin:14px 0 8px}
+.key-in{display:grid;grid-template-columns:1fr auto;gap:8px}
+.key-in input{grid-column:1/-1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+.key-in select{min-height:42px}
+.key-msg{min-height:18px;margin:8px 0 6px;font-size:12.5px;color:var(--acc)}
+.kp-list{display:flex;flex-direction:column;gap:8px}
+.kp{border:1px solid var(--line2);border-radius:14px;padding:10px 12px;background:var(--well,rgba(255,255,255,.02))}
+.kp.on{border-color:var(--accbd)}
+.kp-h{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.kp-h b{font-size:14px}
+.kp-st{font-size:12px;color:var(--mu)}
+.kp.on .kp-st{color:var(--acc)}
+.kp-st code{font-size:11.5px;color:var(--tx2)}
+.kp>small{display:block;color:var(--tx2);font-size:12.5px;margin:2px 0 4px}
+.kp details{font-size:12.5px;color:var(--tx2)}
+.kp summary{cursor:pointer;color:var(--tx);font-weight:600;padding:2px 0}
+.kp ol{margin:6px 0;padding-left:20px;line-height:1.55}
+.kp .lnk{color:var(--acc)}
+.kp-act{display:flex;gap:6px;margin-top:8px}
+.kp-brain button:disabled{opacity:.4}
+.gen{display:flex;flex-direction:column;gap:2px}
+.gen-keys{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0 10px}
+.gen-keys .btn{margin-left:auto}
+.gk{font-size:12px;font-weight:600;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--mu)}
+.gk.on{background:var(--accbg);color:var(--acc)}
+.gen-empty{display:flex;flex-direction:column;gap:6px;padding:14px;margin:0 0 12px;border-radius:16px;border:1px solid var(--accbd);background:linear-gradient(135deg,rgba(209,254,23,.08),rgba(209,254,23,.02))}
+.gen-empty b{font-size:14.5px}
+.gen-empty span{font-size:12.5px;color:var(--tx2);line-height:1.5}
+.gen-empty kbd{font:inherit;font-weight:700;color:var(--acc);background:var(--card2);border-radius:4px;padding:0 4px}
+.gen-empty .btn{align-self:flex-start;margin-top:4px}
+.gen-kind{margin-bottom:10px}
+.gen textarea{resize:vertical;min-height:76px;line-height:1.45}
+.gen-ideas{margin:-4px 0 10px}
+.gen-ideas .chip-b{min-height:30px;font-size:12px;font-weight:500;color:var(--tx2)}
+.gen-models{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.gm{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:9px 10px;border-radius:12px;border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--tx);min-width:0}
+.gm b{font-size:13px}
+.gm small{font-size:11.5px;color:var(--mu);line-height:1.35}
+.gm em{font-style:normal;font-size:11.5px;font-weight:700;color:var(--tx2);margin-top:2px}
+.gm.on{border-color:var(--acc);background:var(--accbg)}
+.gm.on em{color:var(--acc)}
+.gm.lock{opacity:.55}
+.gen-chain{margin:-2px 0 8px;font-size:12px}
+.gen-go{margin:6px 0 8px;min-height:48px;font-size:15px}
+.gen-go:disabled{opacity:.45}
+.gen-jobs h5{margin:12px 0 8px}
+.gen-jobs .mi{margin-bottom:6px}
+.gj i{font-style:normal;font-size:20px}
+.gj-run,.gj-ok,.gj-err{font-size:12px;margin-top:2px;display:flex;align-items:center;gap:6px}
+.gj-run{color:var(--acc)}
+.gj-ok{color:var(--tx2)}
+.gj-err{color:#ff7a7a;white-space:normal}
+.spin{width:11px;height:11px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:genspin .8s linear infinite;flex-shrink:0}
+@keyframes genspin{to{transform:rotate(360deg)}}
+.gen-prop{margin-top:10px;padding:10px;border-radius:12px;border:1px solid var(--accbd);background:var(--accbg)}
+.gen-prop small{color:var(--acc);font-weight:600;font-size:11.5px}
+.gen-prop p{margin:4px 0 2px;font-size:13px;color:var(--tx)}
+.dk-ai{color:var(--acc)}
+@media (max-width:420px){.gen-models{grid-template-columns:1fr}}
+.chat-top:has(.key-btn.on) .skill-hint{display:none}

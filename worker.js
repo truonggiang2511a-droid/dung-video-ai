@@ -31,7 +31,7 @@ export default {
     const cf = env.AI_OFF !== 'on' && !!env.AI; // AI miễn phí của Cloudflare: dùng khi chưa bật Claude, hoặc Claude lỗi / hết hạn mức
     const stock = env.STOCK_OFF !== 'on' && !!(env.PIXABAY_KEY || env.PIXABAY_VIDEO_KEY);
     try {
-      if (url.pathname === '/api/health') return json({ai: claude || cf, provider: claude ? 'claude' : cf ? 'cf' : null, stt, vision, stock});
+      if (url.pathname === '/api/health') return json({ai: claude || cf, provider: claude ? 'claude' : cf ? 'cf' : null, stt, vision, stock, gen: env.GEN_OFF !== 'on'});
       if (url.pathname === '/api/stock') {
         if (!stock) return json({error: 'Kho Pixabay chưa bật (thiếu PIXABAY_KEY)'}, 503);
         if (env.STT_LIMIT) {
@@ -61,13 +61,15 @@ export default {
         return json(await transcribe(req, env, url));
       }
       if (url.pathname === '/api/ai' && req.method === 'POST') {
-        if (!claude && !cf) return json({error: 'AI chưa bật'}, 503);
+        const ub = userBrain(req, env);
+        if (!ub && !claude && !cf) return json({error: 'AI chưa bật'}, 503);
         if (env.STT_LIMIT) {
           const {success} = await env.STT_LIMIT.limit({key: 'a:' + (req.headers.get('cf-connecting-ip') || 'x')});
           if (!success) return json({error: 'Gửi quá nhanh — thử lại sau 1 phút'}, 429);
         }
-        return json(await ai(await req.json(), env, url, req.headers.get('cf-connecting-ip') || 'x', claude, cf));
+        return json(await ai(await req.json(), env, url, req.headers.get('cf-connecting-ip') || 'x', claude, cf, ub));
       }
+      if (url.pathname.startsWith('/api/gen/') || url.pathname === '/api/gen-file' || url.pathname === '/api/key-check') return gen(req, url, env);
       if (url.pathname.startsWith('/api/pro/')) return pro(req, url, env);
       // Xem chi tiêu Claude hôm nay (chỉ số tổng, không có dữ liệu khách)
       if (url.pathname === '/api/ai-usage' && env.AI_GATE) return env.AI_GATE.get(env.AI_GATE.idFromName(GATE_NAME), {locationHint: 'enam'}).fetch('https://gate.internal/usage');
@@ -245,6 +247,8 @@ Các op được phép:
 - {"op":"add","list":"zooms","item":{"start","dur","scale","kind"}} kind: (bỏ trống) = đẩy vào rồi giữ lúc nhấn ý, dur 2–3 s; "punch" = zoom giật tức thì suốt đoạn (đặt từ chỗ cắt này tới chỗ cắt kế, xen kẽ chặt/rộng để che vết cắt lộ trên mặt người nói); "push" = đẩy máy chậm suốt đoạn nói dài không cắt. scale 1.05–1.12.
 - {"op":"update","id","set":{...}} / {"op":"remove","id"} — với texts, broll, zooms đã có.
 - {"op":"subs","set":{"on","size","y","color","style","hl"}} (style: karaoke = chữ đang nói đổi màu | box = hộp màu | pop = bật từng chữ | clean = tối giản; hl = màu nhấn hex) · {"op":"cta","set":{"on","text"}} (câu kết mặc định: "${g.cta || 'THEO DÕI ĐỂ XEM THÊM'}") · {"op":"music","set":{"vol"}}
+- {"op":"find","kind":"emoji|emoji3|anim|icon","q","start","dur","x","y"} LẤY HÌNH TỪ KHO CỦA APP theo nghĩa: q = 1–3 từ tiếng Việt tả thứ cần (vd "ngôi nhà", "túi tiền", "đồng hồ", "chìa khoá"); app tự tìm trong kho (Fluent Emoji phẳng 1.591 hình = emoji, nổi 3D 1.312 hình = emoji3, emoji động 604 = anim, hơn 8.000 icon = icon, tất cả có nhãn tiếng Việt) và chèn hình khớp nhất. Dùng op này thay vì đoán key khi không chắc. Mỗi hình gần câu nói tới nó, cách nhau ≥ 4 s.
+- {"op":"gen","kind":"image|video","prompt","dur","start"} ĐỀ XUẤT TẠO CẢNH PHỤ BẰNG MODEL AI khi khách nhờ tạo / thêm cảnh mà cảnh quay + kho không có: prompt = mô tả TIẾNG ANH chi tiết (chủ thể, bối cảnh, ánh sáng, góc máy, chuyển động máy; không chữ, không logo, không người nổi tiếng); dur 2–10 s; start = giây đặt cảnh. App sẽ hỏi khách bấm xác nhận (tốn tiền khoá của khách) — "reply" nói rõ đang đề xuất tạo gì. TUYỆT ĐỐI không tạo căn nhà / căn hộ / sản phẩm / món ăn ĐANG BÁN hay người nói (giả làm hàng thật = lừa khách); chỉ cảnh minh hoạ chung (thành phố, gia đình, tiền, thiên nhiên…).
 
 LUẬT BẮT BUỘC:
 1. KHÔNG bịa số liệu. Số/giá trên hình phải đúng lời người nói trong words. Không viết "rẻ nhất", "tốt nhất" nếu người nói không nói. Không đưa số điện thoại lên hình.
@@ -282,12 +286,22 @@ function buildPrompt(body) {
     : `Chế độ: edit. Khách nhờ: "${String(body.instruction || '').slice(0, 500)}"${body.target ? `\nMục khách đang chọn (target): ${body.target}` : ''}\nDự án:\n${proj}`;
   return {system: systemPrompt(body.project), user, max: 4000};
 }
-async function ai(body, env, url, ip, claude, cf) {
+async function ai(body, env, url, ip, claude, cf, ub) {
   const {system, user, max, count} = buildPrompt(body);
   let out = null;
   let provider = '';
   let note = '';
-  if (claude) {
+  // khách tự dán khoá (Claude / OpenAI / Gemini) → dùng AI của khách, không tính vào hạn mức của app; lỗi thì về AI của app
+  if (ub) {
+    try {
+      out = await userJson(env, ub, system, user, max);
+      provider = 'user-' + ub.prov;
+    } catch (e) {
+      note = String(e.message || e).slice(0, 200);
+      if (!claude && !cf) throw e;
+    }
+  }
+  if (!out && claude) {
     try {
       out = await claudeJson(env, system, user, max, ip);
       provider = 'claude';
@@ -398,6 +412,13 @@ export class AiGate {
   async fetch(req) {
     const url = new URL(req.url);
     const st = this.state.storage;
+    // trạm chuyển tiếp ở Mỹ cho khoá CỦA KHÁCH (OpenAI / Anthropic / Gemini chặn điểm Cloudflare Hồng Kông) — bản 'relay-us-1', không ghi gì
+    if (url.pathname === '/relay') {
+      const b = await req.json();
+      if (!relayOk(b.url)) return json({error: 'Địa chỉ không được phép'}, 400);
+      const r = await fetch(b.url, {method: b.method || 'POST', headers: b.headers || {}, body: b.body ?? undefined});
+      return new Response(r.body, {status: r.status, headers: {'content-type': r.headers.get('content-type') || 'application/json'}});
+    }
     // sổ địa chỉ máy dựng (bản 'pro-registry', không dính sổ hạn mức Claude)
     if (url.pathname === '/pro/set') { await st.put('pro', await req.json()); return json({ok: true}); }
     if (url.pathname === '/pro/get') return json((await st.get('pro')) || {});
@@ -497,4 +518,160 @@ async function stockFile(url) {
   const h = {'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=86400'};
   if (len) h['content-length'] = String(len);
   return new Response(r.body, {headers: h});
+}
+
+// ---------- TẠO BẰNG AI BẰNG KHOÁ CỦA KHÁCH (9/12, Giang chốt: khách tự dán khoá bằng /connect) ----------
+// Khoá nằm trên máy khách (localStorage), gửi kèm từng lần gọi qua header x-user-key; máy chủ CHỈ chuyển tiếp, KHÔNG lưu, KHÔNG ghi log.
+//  POST /api/gen/submit  {prov:'fal'|'openai', model, input}  → fal: {id, status_url, response_url} (hàng đợi) · openai ảnh: {state:'done', b64, mime}
+//  POST /api/gen/poll    {status_url, response_url}           → {state:'IN_QUEUE'|'IN_PROGRESS', pos} | {state:'done', urls:[…]} | {state:'error', error}
+//  GET  /api/gen-file?u=<link fal>                            → tải hộ file kết quả (chỉ máy chủ của fal) để app lưu vào máy khách
+//  GET  /api/key-check?p=fal|openai|anthropic|gemini           → {ok, error}
+// Tắt khẩn cấp: GEN_OFF = "on". Giới hạn chung STT_LIMIT khoá g:<ip>.
+const FAL_Q = 'https://queue.fal.run/';
+const RELAY_HOSTS = ['api.openai.com', 'api.anthropic.com', 'generativelanguage.googleapis.com'];
+function relayOk(u) {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' && RELAY_HOSTS.includes(x.hostname);
+  } catch (e) {
+    return false;
+  }
+}
+// gọi API của OpenAI / Anthropic / Gemini qua trạm Mỹ (Durable Object) — mạng Việt Nam hay đi qua Hồng Kông bị các hãng chặn
+async function relayFetch(env, u, init) {
+  if (!env.AI_GATE) return fetch(u, init);
+  const stub = env.AI_GATE.get(env.AI_GATE.idFromName('relay-us-1'), {locationHint: 'enam'});
+  return stub.fetch('https://gate.internal/relay', {method: 'POST', body: JSON.stringify({url: u, method: init.method || 'GET', headers: init.headers || {}, body: init.body ?? null})});
+}
+const errMsg = (j, st) => {
+  const d = j?.error?.message || j?.error || j?.detail || j?.message;
+  const t = Array.isArray(d) ? d.map((x) => x.msg || JSON.stringify(x)).join('; ') : typeof d === 'object' && d ? JSON.stringify(d) : d;
+  return String(t || 'lỗi ' + st).slice(0, 300);
+};
+function userBrain(req, env) {
+  const prov = req.headers.get('x-user-llm');
+  const key = (req.headers.get('x-user-key') || '').trim();
+  if (!['anthropic', 'openai', 'gemini'].includes(prov) || !key || key.length > 300 || env.GEN_OFF === 'on') return null;
+  return {prov, key};
+}
+async function userJson(env, ub, system, user, max) {
+  let r, j, text = '';
+  if (ub.prov === 'anthropic') {
+    r = await relayFetch(env, 'https://api.anthropic.com/v1/messages', {method: 'POST', headers: {'x-api-key': ub.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'}, body: JSON.stringify({model: env.USER_CLAUDE_MODEL || 'claude-haiku-5-5', max_tokens: max * 3, output_config: {effort: 'low'}, system, messages: [{role: 'user', content: user}]})});
+    j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('Claude (khoá của bạn): ' + errMsg(j, r.status));
+    text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+  } else if (ub.prov === 'openai') {
+    r = await relayFetch(env, 'https://api.openai.com/v1/chat/completions', {method: 'POST', headers: {authorization: 'Bearer ' + ub.key, 'content-type': 'application/json'}, body: JSON.stringify({model: env.USER_OPENAI_MODEL || 'gpt-5.4-mini', messages: [{role: 'system', content: system}, {role: 'user', content: user}], response_format: {type: 'json_object'}, max_completion_tokens: max * 3})});
+    j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('OpenAI (khoá của bạn): ' + errMsg(j, r.status));
+    text = j.choices?.[0]?.message?.content || '';
+  } else {
+    const model = env.USER_GEMINI_MODEL || 'gemini-flash-latest';
+    r = await relayFetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {method: 'POST', headers: {'x-goog-api-key': ub.key, 'content-type': 'application/json'}, body: JSON.stringify({system_instruction: {parts: [{text: system}]}, contents: [{role: 'user', parts: [{text: user}]}], generationConfig: {responseMimeType: 'application/json', maxOutputTokens: max * 3}})});
+    j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('Gemini (khoá của bạn): ' + errMsg(j, r.status));
+    text = (j.candidates?.[0]?.content?.parts || []).map((x) => x.text || '').join('');
+  }
+  const m = String(text).match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('AI của bạn trả lời không đúng dạng');
+  return JSON.parse(m[0]);
+}
+// chỉ chuyển các trường đầu vào quen thuộc của model fal (không cho gửi tuỳ ý)
+const FAL_FIELDS = {prompt: 'str', negative_prompt: 'str', duration: 'any', aspect_ratio: 'str', resolution: 'str', image_url: 'img', end_image_url: 'img', generate_audio: 'bool', num_images: 'num', output_format: 'str', prompt_expansion_mode: 'str', enable_safety_checker: 'bool'};
+function falInput(inp) {
+  const o = {};
+  for (const [k, t] of Object.entries(FAL_FIELDS)) {
+    const v = inp?.[k];
+    if (v === undefined || v === null || v === '') continue;
+    if (t === 'str') o[k] = String(v).slice(0, 2500);
+    else if (t === 'num') o[k] = Math.max(1, Math.min(4, +v || 1));
+    else if (t === 'bool') o[k] = !!v;
+    else if (t === 'any') o[k] = typeof v === 'number' ? v : String(v).slice(0, 8);
+    else if (t === 'img') {
+      const s = String(v);
+      if (/^data:image\/(jpeg|png|webp);base64,/.test(s) ? s.length < 6e6 : /^https:\/\//.test(s)) o[k] = s;
+    }
+  }
+  return o;
+}
+const isFalFile = (u) => u.protocol === 'https:' && (u.hostname === 'fal.media' || u.hostname.endsWith('.fal.media') || (u.hostname === 'storage.googleapis.com' && u.pathname.startsWith('/falserverless/')));
+const OPENAI_SIZES = ['1024x1536', '1536x1024', '1024x1024', '1024x1280', '1280x1024'];
+async function gen(req, url, env) {
+  if (env.GEN_OFF === 'on') return json({error: 'Tạo bằng AI đang tạm tắt'}, 503);
+  if (env.STT_LIMIT && url.pathname !== '/api/gen/poll') {
+    const {success} = await env.STT_LIMIT.limit({key: 'g:' + (req.headers.get('cf-connecting-ip') || 'x')});
+    if (!success) return json({error: 'Gửi quá nhanh — thử lại sau 1 phút'}, 429);
+  }
+  if (url.pathname === '/api/gen-file') {
+    let u;
+    try {
+      u = new URL(url.searchParams.get('u') || '');
+    } catch (e) {
+      return json({error: 'Link không hợp lệ'}, 400);
+    }
+    if (!isFalFile(u)) return json({error: 'Chỉ tải được file kết quả của fal.ai'}, 400);
+    const r = await fetch(u.toString());
+    if (!r.ok) return json({error: 'Không tải được file (' + r.status + ')'}, 502);
+    const len = +(r.headers.get('content-length') || 0);
+    if (len > 150 * 1024 * 1024) return json({error: 'File quá lớn'}, 413);
+    const h = {'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=3600'};
+    if (len) h['content-length'] = String(len);
+    return new Response(r.body, {headers: h});
+  }
+  const key = (req.headers.get('x-user-key') || '').trim();
+  if (!key || key.length > 300) return json({error: 'Chưa có khoá API — gõ /connect trong ô chat để dán khoá'}, 401);
+  if (url.pathname === '/api/key-check') {
+    const p = url.searchParams.get('p');
+    let r;
+    if (p === 'fal') r = await fetch(FAL_Q + 'fal-ai/nano-banana-2/requests/00000000-0000-0000-0000-000000000000/status', {headers: {authorization: 'Key ' + key}});
+    else if (p === 'openai') r = await relayFetch(env, 'https://api.openai.com/v1/models', {headers: {authorization: 'Bearer ' + key}});
+    else if (p === 'anthropic') r = await relayFetch(env, 'https://api.anthropic.com/v1/models', {headers: {'x-api-key': key, 'anthropic-version': '2023-06-01'}});
+    else if (p === 'gemini') r = await relayFetch(env, 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {headers: {'x-goog-api-key': key}});
+    else return json({error: 'Không biết hãng này'}, 400);
+    // fal: khoá đúng → 404 (mã yêu cầu giả không có); khoá sai → 401/403
+    const ok = p === 'fal' ? ![401, 403].includes(r.status) && r.status < 500 : r.ok;
+    const j = ok ? null : await r.json().catch(() => ({}));
+    return json({ok, error: ok ? undefined : r.status === 401 || r.status === 403 ? 'Khoá không đúng hoặc đã bị thu hồi' : errMsg(j, r.status)});
+  }
+  if (req.method !== 'POST') return json({error: 'Sai cách gọi'}, 405);
+  const b = await req.json();
+  if (url.pathname === '/api/gen/submit') {
+    if (b.prov === 'openai') {
+      const size = OPENAI_SIZES.includes(b.input?.size) ? b.input.size : '1024x1536';
+      const r = await relayFetch(env, 'https://api.openai.com/v1/images/generations', {method: 'POST', headers: {authorization: 'Bearer ' + key, 'content-type': 'application/json'}, body: JSON.stringify({model: /^[\w.-]{3,60}$/.test(b.model || '') ? b.model : 'gpt-image-2', prompt: String(b.input?.prompt || '').slice(0, 4000), size, quality: ['low', 'medium', 'high'].includes(b.input?.quality) ? b.input.quality : 'medium', n: 1, output_format: 'jpeg', output_compression: 90})});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return json({state: 'error', error: 'OpenAI: ' + errMsg(j, r.status)}, r.status === 401 ? 401 : 502);
+      const b64 = j.data?.[0]?.b64_json;
+      if (!b64) return json({state: 'error', error: 'OpenAI không trả ảnh'}, 502);
+      return json({state: 'done', b64, mime: 'image/jpeg'});
+    }
+    if (b.prov !== 'fal') return json({error: 'Không biết hãng này'}, 400);
+    const model = String(b.model || '');
+    if (!/^[a-z0-9-]+\/[a-z0-9._\/-]{2,120}$/i.test(model) || model.includes('..')) return json({error: 'Mã model không hợp lệ'}, 400);
+    const input = falInput(b.input);
+    if (!input.prompt && !input.image_url) return json({error: 'Thiếu mô tả'}, 400);
+    const r = await fetch(FAL_Q + model, {method: 'POST', headers: {authorization: 'Key ' + key, 'content-type': 'application/json'}, body: JSON.stringify(input)});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.request_id) return json({state: 'error', error: 'fal.ai: ' + errMsg(j, r.status)}, r.status === 401 || r.status === 403 ? 401 : 502);
+    return json({state: j.status || 'IN_QUEUE', id: j.request_id, status_url: j.status_url, response_url: j.response_url, pos: j.queue_position ?? null});
+  }
+  if (url.pathname === '/api/gen/poll') {
+    const su = String(b.status_url || ''), ru = String(b.response_url || '');
+    if (!su.startsWith(FAL_Q) || !ru.startsWith(FAL_Q)) return json({error: 'Link hàng đợi không hợp lệ'}, 400);
+    const auth = {authorization: 'Key ' + key};
+    const r = await fetch(su, {headers: auth});
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 || r.status === 403) return json({state: 'error', error: 'Khoá fal.ai không đúng'}, 401);
+    if (!r.ok && r.status !== 202) return json({state: 'error', error: 'fal.ai: ' + errMsg(j, r.status)});
+    if (j.status !== 'COMPLETED') return json({state: j.status || 'IN_QUEUE', pos: j.queue_position ?? null});
+    if (j.error) return json({state: 'error', error: 'fal.ai: ' + String(j.error).slice(0, 300)});
+    const rr = await fetch(ru, {headers: auth});
+    const o = await rr.json().catch(() => ({}));
+    if (!rr.ok) return json({state: 'error', error: 'fal.ai: ' + errMsg(o, rr.status)});
+    const urls = [o.video?.url, o.image?.url, ...(Array.isArray(o.images) ? o.images.map((x) => x?.url) : []), ...(Array.isArray(o.videos) ? o.videos.map((x) => x?.url) : [])].filter((x) => typeof x === 'string' && x);
+    if (!urls.length) return json({state: 'error', error: 'fal.ai không trả file nào'});
+    return json({state: 'done', urls: urls.slice(0, 4)});
+  }
+  return json({error: 'Không có route này'}, 404);
 }
