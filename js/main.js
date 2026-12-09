@@ -11,7 +11,9 @@ import {stockSearch, stockImport} from './stock.js';
 import {Player} from './player.js';
 import {Timeline} from './timeline.js';
 import {Cursor} from './cursor.js';
-import {autoEdit, askAi, aiHealth, TEXT_DENSITY, localKeys, keyLockups, timelinePhrases, numberLockups} from './ai.js';
+import {SKILLS, SKILL_MAP, skillImpl, skillByCmd} from './skills.js';
+import './skill-impl.js';
+import {autoEdit, askAi, animateOps, aiHealth, TEXT_DENSITY, localKeys, keyLockups, timelinePhrases, numberLockups} from './ai.js';
 import {installCard, canExport} from './install.js';
 import {GENRES, FORMATS, genreOf, migrate, rememberChoice, lastChoice} from './templates.js';
 import {recipesFor, recipeOf, SKILL_NAMES} from './recipes.js';
@@ -940,6 +942,9 @@ async function act(a, el) {
       ed.ctxOff = true;
       renderCtx();
       return;
+    case 'skillOff':
+      setSkill(null);
+      return;
     case 'undoMsg':
       el.disabled = true;
       undoRedo(-1);
@@ -1141,13 +1146,14 @@ function openClipAi() {
 }
 async function sendAi(q, target, prefix = '', ctxLabel = '') {
   if (ed.busy) return;
-  addMsg('me', (ctxLabel ? `<span class="ctx">${esc(ctxLabel)}</span><br>` : '') + esc(q), true);
+  const sk = SKILL_MAP[ed.skill];
+  addMsg('me', (sk ? `<span class="ctx sk">${sk.icon} Skill · ${esc(sk.name)}</span><br>` : '') + (ctxLabel ? `<span class="ctx">${esc(ctxLabel)}</span><br>` : '') + esc(q), true);
   ed.busy = true;
   updateStage();
   const typing = addMsg('ai', '<span class="dots"><i></i><i></i><i></i></span>');
   const before = ed.history.undo.length;
   try {
-    const r = await askAi(ed, prefix + q, target);
+    const r = await askAi(ed, prefix + q, target, {skill: ed.skill});
     const changed = ed.history.undo.length > before;
     $$('.msg-act [data-act="undoMsg"]').forEach((b) => (b.disabled = true));
     typing.innerHTML = esc(r.reply) + (changed ? `<div class="msg-act"><span>${r.ops?.length || 1} thay đổi</span><button class="btn ghost xs" data-act="undoMsg">${icon(I.undo, 13)} Hoàn tác</button></div>` : '') + genProposals(r.gens);
@@ -1210,9 +1216,10 @@ function renderCtx() {
   const box = $('#chatCtx');
   if (!box) return;
   const c = ctxTarget();
-  box.hidden = !c;
-  box.innerHTML = c ? `<span class="ctx-chip">${icon(I.sparkle, 12)}<span>${esc(c.label)}</span><button type="button" data-act="ctxOff" aria-label="Bỏ gắn clip">✕</button></span>` : '';
-  $('#chatIn').placeholder = c ? `Nhờ AI sửa ${c.label.toLowerCase()}…` : 'Nhắn AI sửa: “đổi chữ giá sang vàng”';
+  const sk = SKILL_MAP[ed.skill];
+  box.hidden = !c && !sk;
+  box.innerHTML = (sk ? `<span class="ctx-chip sk" title="${esc(sk.desc)}"><span class="sk-e">${sk.icon}</span><span>Skill · ${esc(sk.name)}</span><button type="button" data-act="skillOff" aria-label="Tắt skill">✕</button></span>` : '') + (c ? `<span class="ctx-chip">${icon(I.sparkle, 12)}<span>${esc(c.label)}</span><button type="button" data-act="ctxOff" aria-label="Bỏ gắn clip">✕</button></span>` : '');
+  $('#chatIn').placeholder = sk ? sk.hint : c ? `Nhờ AI sửa ${c.label.toLowerCase()}…` : 'Nhắn AI sửa: “đổi chữ giá sang vàng” · gõ / để gọi skill';
 }
 
 // ---------- SKILL trong ô chat (kiểu Claude Code): nút sổ xuống + gõ @ để gọi công thức dựng ----------
@@ -1221,7 +1228,7 @@ const skillUi = {open: false, q: null, hi: 0, items: []};
 function renderSkillBtn() {
   const b = $('#skillName');
   if (!b || !ed.p) return;
-  b.textContent = ed.p.recipeBy === 'user' && ed.p.recipe ? recipeOf(ed.p).name : 'Chưa gọi';
+  b.textContent = SKILL_MAP[ed.skill] ? SKILL_MAP[ed.skill].name : ed.p.recipeBy === 'user' && ed.p.recipe ? recipeOf(ed.p).name : 'Chưa gọi';
 }
 function skillList(q) {
   const p = ed.p;
@@ -1230,6 +1237,9 @@ function skillList(q) {
   const f = foldVi(q || '');
   const ok = (r) => !f || foldVi(`${r.name} ${r.desc} ${SKILL_NAMES[r.from] || r.from} ${r.from} ${GENRES[r.genre]?.label}`).includes(f);
   const groups = [];
+  const eds = SKILLS.filter((k) => !f || foldVi(`${k.name} ${k.desc} ${k.cmd}`).includes(f)).map((k) => ({eskill: k.key, name: `${k.icon} ${k.name}`, desc: k.desc, on: ed.skill === k.key, cmd: k.cmd}));
+  if (ed.skill && (!f || foldVi('tat skill').includes(f))) eds.unshift({eskill: '-', name: 'Tắt skill chỉnh sửa', desc: 'AI được sửa mọi thứ như bình thường', on: false});
+  if (eds.length) groups.push({h: 'Skill chỉnh sửa · AI chỉ làm đúng phạm vi', items: eds});
   if (cur && (!f || foldVi('khong dung skill').includes(f))) groups.push({h: '', items: [{key: '', genre: p.genre, name: 'Không dùng skill', desc: 'AI dựng theo phong cách bạn chọn ở bảng Video', on: false}]});
   for (const g of gs) {
     const items = recipesFor(g).filter(ok).map((r) => ({...r, on: cur === r.key}));
@@ -1251,6 +1261,7 @@ function renderSkillPop() {
   box.innerHTML = groups.length
     ? groups.map((g) => `${g.h ? `<div class="sk-h">${esc(g.h)}</div>` : ''}${g.items.map((r) => {
         n++;
+        if (r.eskill) return `<button type="button" class="sk-it${r.on ? ' on' : ''}${n === skillUi.hi ? ' hi' : ''}" role="option" aria-selected="${r.on}" data-eskill="${esc(r.eskill)}"><span class="sk-ic">${r.eskill === '-' ? '✕' : icon(I.sparkle, 15)}</span><span class="sk-tx"><b>${esc(r.name)}</b><small>${esc(r.desc)}</small>${r.cmd ? `<em>${esc(r.cmd)}</em>` : ''}</span></button>`;
         const ic = r.key ? esc((GENRES[r.genre]?.label || '?').slice(0, 1)) : icon(I.sparkle, 15);
         return `<button type="button" class="sk-it${r.on ? ' on' : ''}${n === skillUi.hi ? ' hi' : ''}" role="option" aria-selected="${r.on}" data-skill="${esc(r.key)}" data-skg="${esc(r.genre || '')}"><span class="sk-ic">${ic}</span><span class="sk-tx"><b>${esc(r.name)}</b><small>${esc(r.desc)}</small>${r.key ? `<em>@${esc(SKILL_NAMES[r.from] || r.from)}</em>` : ''}</span></button>`;
       }).join('')}`).join('')
@@ -1272,8 +1283,15 @@ function closeSkills() {
   skillUi.q = null;
   renderSkillPop();
 }
-function useSkill(key, genre) {
+function useSkill(key, genre, eskill) {
   const inp = $('#chatIn');
+  if (eskill) {
+    if (skillUi.q !== null) inp.value = inp.value.replace(/(^|\s)@[^\s@]*$/, '$1');
+    closeSkills();
+    setSkill(eskill === '-' ? null : eskill);
+    if (matchMedia('(min-width: 900px)').matches) inp.focus();
+    return;
+  }
   // bỏ “@chữ đang gõ” khỏi ô chat, phần còn lại khách gửi cho AI như thường
   if (skillUi.q !== null) inp.value = inp.value.replace(/(^|\s)@[^\s@]*$/, '$1').replace(/\s+$/, inp.value.trim() ? ' ' : '');
   closeSkills();
@@ -1290,6 +1308,8 @@ function bindSkills() {
   });
   $('#skillPop').addEventListener('pointerdown', (e) => e.preventDefault()); // giữ bàn phím / ô chat không mất chữ
   $('#skillPop').addEventListener('click', (e) => {
+    const es = e.target.closest('[data-eskill]');
+    if (es) return useSkill('', '', es.dataset.eskill);
     const b = e.target.closest('[data-skill]');
     if (b) useSkill(b.dataset.skill, b.dataset.skg);
   });
@@ -1307,7 +1327,7 @@ function bindSkills() {
     } else if ((e.key === 'Enter' || e.key === 'Tab') && skillUi.items.length) {
       e.preventDefault();
       const r = skillUi.items[skillUi.hi];
-      useSkill(r.key, r.genre);
+      useSkill(r.key, r.genre, r.eskill);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       closeSkills();
@@ -1398,6 +1418,7 @@ function scriptRange() {
 // ---------- KHO: video của khách + kho hình / icon / âm thanh / chữ mẫu / hiệu ứng / font ----------
 const LIB_TABS = [
   ['video', 'Video'],
+  ['skill', '✦ Skill'],
   ['gen', '✦ Tạo bằng AI'],
   ['text', 'Chữ mẫu'],
   ['emoji', 'Hình'],
@@ -1446,6 +1467,11 @@ function renderMedia() {
     box.innerHTML = `${head}<p class="hint" style="margin:2px 0 10px">Đồ hoạ động vẽ ngay trong app — bấm để chèn tại đầu phát, rồi sửa chữ / màu / vị trí ở bảng Chỉnh sửa. Màu và font theo phong cách đang chọn.</p>
       ${kitGroups(GFX.map(([k, , , gs]) => [k, gs || GFX_GENRES[k] || ['chung']])).map(([g, ks]) => `<h5 class="kit-h">${kitLabel(g)}</h5><div class="gfx-grid">${ks.map((k) => `<button class="gfx-it" data-addgfx="${k}"><canvas width="120" height="${Math.round((120 * H) / W)}" data-gfxp="${k}"></canvas><small>${esc(GFX_MAP[k].label)}</small></button>`).join('')}</div>`).join('')}`;
     drawGfxThumbs();
+    return;
+  }
+  if (tab === 'skill') {
+    box.innerHTML = head + skillPanel();
+    for (const k of SKILLS) skillImpl(k.key).bind?.(box, ed, {renderMedia, toast});
     return;
   }
   if (tab === 'gen') {
@@ -2617,6 +2643,8 @@ function openKeys(msg = '') {
 
 // ---- lệnh gạch chéo trong ô chat ----
 const SLASH = [
+  ['/skill', 'Danh sách skill — mỗi skill chỉ làm đúng 1 việc (chỉnh màu, phụ đề, chữ…)'],
+  ...SKILLS.map((k) => [k.cmd, `${k.icon} Skill ${k.name} — gõ yêu cầu sau lệnh, hoặc Enter để chạy mặc định`]),
   ['/connect', 'Kết nối AI của bạn — dán khoá API (fal.ai, OpenAI, Claude, Gemini)'],
   ['/anh', 'Tạo ẢNH cảnh phụ bằng AI — gõ mô tả sau lệnh'],
   ['/video', 'Tạo VIDEO cảnh phụ bằng AI — gõ mô tả sau lệnh'],
@@ -2629,7 +2657,7 @@ function closeSlash() {
 }
 function renderSlash(q) {
   const box = $('#slashPop');
-  slashUi.items = SLASH.filter(([c]) => c.startsWith(q.toLowerCase()) || (q === '/ket' && c === '/connect'));
+  slashUi.items = SLASH.filter(([c]) => c.startsWith(q.toLowerCase()) || (q === '/ket' && c === '/connect')).slice(0, 12);
   if (!slashUi.items.length) return closeSlash();
   slashUi.open = true;
   slashUi.hi = Math.min(slashUi.hi, slashUi.items.length - 1);
@@ -2642,6 +2670,10 @@ function useSlash(c) {
   if (c === '/connect') {
     inp.value = '';
     return openKeys();
+  }
+  if (c === '/skill') {
+    inp.value = '';
+    return openSkillTab();
   }
   inp.value = c + ' ';
   inp.focus();
@@ -2684,6 +2716,18 @@ function slashCommand(q) {
     openKeys();
     return true;
   }
+  if (['skill', 'skills', 'kynang'].includes(c)) {
+    if (m[2] && skillByCmd(m[2].split(/\s/)[0])) {
+      const k = skillByCmd(m[2].split(/\s/)[0]);
+      runSkill(k.key, m[2].replace(/^\S+\s*/, ''));
+    } else openSkillTab();
+    return true;
+  }
+  const skc = skillByCmd(c);
+  if (skc) {
+    runSkill(skc.key, m[2].trim());
+    return true;
+  }
   if (['anh', 'ảnh', 'image', 'video'].includes(c)) {
     const g = genState();
     g.kind = c === 'video' ? 'video' : 'image';
@@ -2699,6 +2743,78 @@ function slashCommand(q) {
   toast('Lệnh chưa có. Gõ / để xem các lệnh.');
   return true;
 }
+
+// ---------- SKILL CHỈNH SỬA (skills.js): khoá phạm vi AI theo 1 việc ----------
+function setSkill(key) {
+  ed.skill = SKILL_MAP[key] ? key : null;
+  renderCtx();
+  renderSkillBtn();
+  if (ed.libTab === 'skill') renderMedia();
+  if (ed.skill) toast(`${SKILL_MAP[key].icon} Đã gọi skill ${SKILL_MAP[key].name} — AI chỉ làm đúng việc này. Bấm ✕ ở nhãn skill để tắt.`, 4500);
+}
+function openSkillTab() {
+  ed.libTab = 'skill';
+  openPane('media');
+  renderMedia();
+}
+// gọi skill: kèm lời → gửi AI trong phạm vi skill; không kèm lời → việc mặc định của skill (vd Chỉnh màu = tự cân màu)
+async function runSkill(key, text = '') {
+  const sk = SKILL_MAP[key];
+  if (!sk) return;
+  if (ed.skill !== key) setSkill(key);
+  if (!ed.p?.main) return toast('Thêm video chính trước đã nhé.');
+  if (text) return sendAi(text, null);
+  const im = skillImpl(key);
+  if (!im.run) {
+    if (matchMedia('(min-width: 900px)').matches) $('#chatIn')?.focus();
+    return;
+  }
+  if (ed.busy) return;
+  addMsg('me', `<span class="ctx sk">${sk.icon} Skill · ${esc(sk.name)}</span><br>${esc(sk.cmd)}`, true);
+  ed.busy = true;
+  updateStage();
+  const typing = addMsg('ai', '<span class="dots"><i></i><i></i><i></i></span>');
+  try {
+    const r = (await im.run(ed)) || {reply: 'Xong.', ops: []};
+    if (r.ops?.length) {
+      ed.history.push(ed.p);
+      await animateOps(ed, r.ops);
+      ed.changed(true);
+    }
+    $$('.msg-act [data-act="undoMsg"]').forEach((b) => (b.disabled = true));
+    typing.innerHTML = esc(r.reply) + (r.ops?.length ? `<div class="msg-act"><span>${r.ops.length} thay đổi</span><button class="btn ghost xs" data-act="undoMsg">${icon(I.undo, 13)} Hoàn tác</button></div>` : '');
+    toast(esc(r.reply), 6000);
+  } catch (e) {
+    typing.textContent = 'Lỗi: ' + e.message;
+  }
+  ed.busy = false;
+  ed.changed(true, true);
+  if (ed.libTab === 'skill') renderMedia();
+}
+function skillPanel() {
+  const cur = ed.skill;
+  return `<p class="hint" style="margin:2px 0 10px">Mỗi skill chỉ làm đúng 1 việc — gọi skill rồi nhắn AI, AI sẽ không đụng phần khác. Gõ <b>/skill</b> hoặc <b>/mau</b>, <b>/phude</b>… trong ô chat.</p>
+    <div class="skl-list">${SKILLS.map((k) => {
+      const im = skillImpl(k.key);
+      const on = cur === k.key;
+      return `<section class="skl${on ? ' on' : ''}" data-skl="${k.key}">
+        <header><span class="skl-ic">${k.icon}</span><div><b>${esc(k.name)}</b><small>${esc(k.cmd)}</small></div>
+          <button class="btn ${on ? 'ghost' : 'primary'} xs" data-useskill="${on ? '-' : k.key}">${on ? 'Tắt' : 'Gọi skill'}</button></header>
+        <p>${esc(k.desc)}</p>
+        ${on ? `<ul class="skl-can">${k.can.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        <div class="chips">${im.run ? `<button class="chip-b acc" data-runskill="${k.key}">▶ Chạy ngay</button>` : ''}${k.quick.map(([l, q]) => `<button class="chip-b" data-skillq="${k.key}" data-q="${esc(q)}">${esc(l)}</button>`).join('')}</div>
+        ${on && im.panel ? `<div class="skl-panel">${im.panel(ed)}</div>` : ''}
+      </section>`;
+    }).join('')}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const u = e.target.closest('[data-useskill]');
+  if (u) return setSkill(u.dataset.useskill === '-' ? null : u.dataset.useskill);
+  const r = e.target.closest('[data-runskill]');
+  if (r) return runSkill(r.dataset.runskill);
+  const q = e.target.closest('[data-skillq]');
+  if (q) return runSkill(q.dataset.skillq, q.dataset.q);
+});
 
 // ---- Kho › Tạo bằng AI ----
 const GEN_IDEAS = {

@@ -11,6 +11,7 @@ import {reviewPlan, kitTour} from './kho-tour.js';
 import {stockSearch, stockImport, stockAllowed, stockWant} from './stock.js';
 import {ensureFont} from './fonts.js';
 import {brainHeaders, hasKey} from './keys.js';
+import {SKILL_MAP, skillImpl, scopeOps} from './skills.js';
 
 // ---------- Gọi máy chủ ----------
 let health = null;
@@ -1680,24 +1681,34 @@ export async function autoEdit(ed, log) {
 }
 
 // ---------- Khách nhờ AI sửa (chat hoặc bấm vào clip) ----------
-export async function askAi(ed, text, target) {
+// opt.skill = skill đang gọi (skills.js): AI nhận luật riêng của skill + app chỉ giữ thao tác trong phạm vi skill
+export async function askAi(ed, text, target, opt = {}) {
   const {p} = ed;
+  const sk = SKILL_MAP[opt.skill] || null;
+  const im = sk ? skillImpl(sk.key) : {};
   const h = await aiHealth();
   let res = null;
   let gens = [];
   if (h.ai || Object.keys(brainHeaders()).length) {
     try {
-      const r = await api('ai', {mode: 'edit', instruction: text, target: target || null, project: compact(p)});
+      const project = compact(p);
+      if (im.context) Object.assign(project, await im.context(p));
+      const r = await api('ai', {mode: 'edit', instruction: text, target: target || null, project, ...(sk ? {skill: sk.key} : {})});
       const raw = Array.isArray(r.ops) ? r.ops : [];
-      gens = genOps(p, raw);
-      res = {reply: r.reply || 'Đã sửa.', ops: [...sanitizeOps(p, raw, target), ...(await findOps(p, raw))], provider: r.provider};
+      gens = !sk || sk.scope.ops.includes('gen') ? genOps(p, raw) : [];
+      let ops = [...sanitizeOps(p, raw, target), ...(await findOps(p, raw)), ...(im.sanitize ? await im.sanitize(p, raw, target) : [])];
+      if (sk) ops = scopeOps(sk.key, p, ops);
+      res = {reply: r.reply || 'Đã sửa.', ops, provider: r.provider};
     } catch (e) {
       res = null;
     }
   }
-  // AI không ra thao tác nào dùng được → thử bộ hiểu lệnh trên máy; vẫn không có thì giữ câu trả lời của AI (vd khách hỏi, không nhờ sửa)
+  // AI không ra thao tác nào dùng được → thử bộ hiểu lệnh trên máy (của skill nếu có); vẫn không có thì giữ câu trả lời của AI (vd khách hỏi, không nhờ sửa)
   if (!res || (!res.ops.length && !gens.length)) {
-    const loc = localCommand(p, text, target);
+    let loc = im.local ? await im.local(p, text, target) : null;
+    if (!loc && !sk) loc = localCommand(p, text, target);
+    if (loc && sk) loc.ops = scopeOps(sk.key, p, loc.ops);
+    if (!loc) loc = {reply: `Skill ${sk.name} chưa hiểu yêu cầu này. Thử: ${sk.quick.map((x) => '“' + x[1] + '”').slice(0, 2).join(', ')}.`, ops: []};
     if (!res || loc.ops.length) res = loc;
   }
   res.gens = gens;

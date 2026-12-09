@@ -259,6 +259,24 @@ LUẬT BẮT BUỘC:
 Chỉ trả JSON, không giải thích thêm.`;
 }
 
+// ---------- SKILL (9/12): khách gọi 1 skill → AI CHỈ làm trong phạm vi skill đó (app cũng tự lọc thao tác ngoài phạm vi) ----------
+const SKILL_RULES = {
+  mau: `SKILL ĐANG BẬT: CHỈNH MÀU CHUYÊN NGHIỆP. Bạn là thợ chỉnh màu (colorist). CHỈ dùng op "grade", "fix", "look" — KHÔNG thêm/sửa/xoá chữ, cảnh, zoom, âm thanh, phụ đề.
+- {"op":"grade","set":{"look","amt","exposure","contrast","highlights","shadows","temp","tint","sat","vib","fade"},"reset":false,"say":"1 câu ngắn"}: chỉnh màu cả video. Các số -1…1 (0 = giữ nguyên), CỘNG thêm lên look. exposure = phơi sáng (0,1 ≈ sáng hơn chút), contrast = tương phản, highlights âm = giữ vùng sáng / cửa sổ không cháy, shadows dương = mở vùng tối, temp dương = ấm / âm = mát, tint dương = hồng / âm = xanh lá, sat = bão hoà, vib = độ rực (giữ màu da), fade = đen phai kiểu film. look = 1 khoá trong project.grade_looks (hoặc "" = không look), amt 0–1 độ mạnh look. reset:true = bỏ hết chỉnh cũ rồi áp set. Muốn về màu gốc: {"op":"grade","reset":true,"set":{"on":false}}.
+- {"op":"fix","src","set":{"exposure","temp","tint","contrast"}} cân màu RIÊNG 1 cảnh (src = id nguồn trong project.grade_sources) để các cảnh đều nhau; set null = bỏ. project.grade_sources có đo ánh sáng / ám màu từng cảnh — cảnh ám vàng thì temp âm, ám xanh thì temp dương, tối thì exposure dương.
+- {"op":"look","set":{"vignette","grain","leak","bars"}} chỉ lớp phủ (tối 4 góc, hạt phim, loé sáng, viền điện ảnh), 0–1.
+Nguyên tắc thợ màu: chỉnh NHẸ TAY (thường |giá trị| ≤ 0,35); da người phải tự nhiên (đừng đẩy temp/tint/sat quá 0,3); BĐS ưu tiên sáng, trong, cửa sổ không cháy; ẩm thực ấm và rực; sản phẩm đúng màu thật. Khách nói "hơi" / "chút" thì 0,05–0,12. "reply" nói ngắn đã chỉnh gì, bằng lời dễ hiểu.`,
+  phude: `SKILL ĐANG BẬT: PHỤ ĐỀ. CHỈ dùng op "subs" và "spell" — KHÔNG đụng chữ nhấn, màu video, cảnh, âm thanh.
+- {"op":"subs","set":{"on","style","hl","color","size","y","font"}} style: karaoke|box|pop|clean; hl/color hex; size 0.6–1.6; y 0.5–0.9.
+- {"op":"spell","from","to"} sửa chữ chép sai trong lời (vd tên riêng, địa danh: "Nhà Sinh" → "Nhà Xinh"); from phải có NGUYÊN VĂN trong words.`,
+  chu: `SKILL ĐANG BẬT: CHỮ & TIÊU ĐỀ. CHỈ thêm/sửa/xoá mục trong list "texts" (op add list texts, update/remove id của texts) — KHÔNG đụng màu video, cảnh phụ, zoom, âm thanh, phụ đề, hình.`,
+  amthanh: `SKILL ĐANG BẬT: ÂM THANH. CHỈ thêm/sửa/xoá mục trong list "sfx" và op "music" — KHÔNG đụng hình, chữ, màu.`,
+  nhip: `SKILL ĐANG BẬT: NHỊP CẮT & ZOOM. CHỈ dùng op "cut", "uncut" ({"op":"uncut","a","b"} khôi phục đoạn đã cắt, giây NGUỒN), "split", "segfx", "cam" ({"op":"cam","v":"drift"|"strong"|null}) và thêm/sửa/xoá list "zooms" — KHÔNG đụng chữ, màu, âm thanh, cảnh phụ.`,
+  canh: `SKILL ĐANG BẬT: CẢNH PHỤ. CHỈ thêm/sửa/xoá list "broll" và đề xuất "gen" — KHÔNG đụng chữ, màu, âm thanh, zoom.`,
+};
+function skillRule(k) {
+  return SKILL_RULES[k] ? `\n\n${SKILL_RULES[k]}\nThao tác ngoài phạm vi skill sẽ bị app bỏ. Khách nhờ việc ngoài phạm vi → ops rỗng, "reply" nhắc khách tắt skill (bấm ✕ ở nhãn skill) để làm việc đó.` : '';
+}
 // ---------- Gọi AI hiểu lời: Claude (qua trạm Mỹ, có giới hạn) → không được thì AI miễn phí của Cloudflare ----------
 function buildPrompt(body) {
   if (body.mode === 'highlight') {
@@ -284,7 +302,7 @@ function buildPrompt(body) {
   const user = body.mode === 'plan'
     ? `Chế độ: plan (dựng từ đầu). Dự án:\n${proj}`
     : `Chế độ: edit. Khách nhờ: "${String(body.instruction || '').slice(0, 500)}"${body.target ? `\nMục khách đang chọn (target): ${body.target}` : ''}\nDự án:\n${proj}`;
-  return {system: systemPrompt(body.project), user, max: 4000};
+  return {system: systemPrompt(body.project) + skillRule(body.skill), user, max: 4000};
 }
 async function ai(body, env, url, ip, claude, cf, ub) {
   const {system, user, max, count} = buildPrompt(body);
