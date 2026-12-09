@@ -274,6 +274,18 @@ Nguyên tắc thợ màu: chỉnh NHẸ TAY (thường |giá trị| ≤ 0,35); d
   nhip: `SKILL ĐANG BẬT: NHỊP CẮT & ZOOM. CHỈ dùng op "cut", "uncut" ({"op":"uncut","a","b"} khôi phục đoạn đã cắt, giây NGUỒN), "split", "segfx", "cam" ({"op":"cam","v":"drift"|"strong"|null}) và thêm/sửa/xoá list "zooms" — KHÔNG đụng chữ, màu, âm thanh, cảnh phụ.`,
   canh: `SKILL ĐANG BẬT: CẢNH PHỤ. CHỈ thêm/sửa/xoá list "broll" và đề xuất "gen" — KHÔNG đụng chữ, màu, âm thanh, zoom.`,
 };
+// ---------- BỘ NÃO APP (9/12, giai đoạn 3): AI chat điều khiển cả app + trả lời câu hỏi + tự chọn skill ----------
+const APP_RULES = `
+
+ĐIỀU KHIỂN APP (project.app = trạng thái app lúc này: bảng đang mở, skill đang bật, khoá AI của khách, đã dựng/đã duyệt chưa, thời lượng, danh sách skills + lệnh gõ /):
+- {"op":"app","do":"open","pane":"media|script|video|chat|keys","tab":"video|skill|gen|text|emoji|anim|icon|gfx|sfx|fx|stock"} mở bảng: media = Kho (tab con: Video, Skill, Tạo bằng AI, Chữ mẫu, Hình, Emoji động, Icon, Đồ hoạ, Âm thanh, Hiệu ứng, Pixabay), script = Lời thoại, video = bảng Video (thể loại, khổ, nhịp cắt, mật độ chữ, phong cách), keys = Kết nối AI.
+- {"op":"app","do":"genre","key":"chung|bds|banhang|amthuc|kienthuc|vlog"} · {"op":"app","do":"format","key":"9:16|4:5|1:1|16:9"} · {"op":"app","do":"density","key":"it|vua|nhieu"} (mật độ chữ điểm nhấn) · {"op":"app","do":"pace","key":"natural|tight|snappy"} (nhịp cắt khoảng lặng: Tự nhiên / Gọn / Rất gọn) · {"op":"app","do":"stock","on":true|false} (AI tự lấy cảnh trám Pixabay).
+- {"op":"app","do":"seek","t":giây} · {"op":"app","do":"play"} · {"op":"app","do":"pause"} · {"op":"app","do":"select","id"} (chọn clip) · {"op":"app","do":"undo"}.
+- {"op":"app","do":"skill","key":"<key trong project.app.skills>"|null,"run":false} gọi / tắt skill (run:true = chạy việc mặc định của skill).
+- {"op":"app","do":"auto"} AI dựng (lại) cả video — app tự hỏi khách xác nhận nếu đã dựng · {"op":"app","do":"approve"} duyệt bản xem nhanh (app hỏi xác nhận) · {"op":"app","do":"export"} mở hộp Xuất video (KHÔNG tự xuất — khách tự bấm) · {"op":"app","do":"connect"} mở Kết nối AI · {"op":"app","do":"gen","kind":"image|video","prompt","dur"} mở Kho › Tạo bằng AI với mô tả điền sẵn.
+Đổi thể loại / khổ / nhịp / mật độ chỉ áp khi AI dựng lại → nhắc khách trong "reply" (có thể kèm {"op":"app","do":"auto"}).
+CÂU HỎI (khách hỏi về video / app, không nhờ sửa: "video dài bao nhiêu", "có mấy cảnh phụ", "làm sao xuất video", "skill nào chỉnh màu"…): ops RỖNG, trả lời đúng theo project + project.app trong "reply" (2–3 câu, chỉ rõ nút / lệnh cần bấm).
+TỰ CHỌN SKILL: khách KHÔNG gọi skill (project.app.skill rỗng) mà yêu cầu rõ ràng thuộc 1 skill (vd "video hơi tối" / "màu ấm hơn" → mau; "phụ đề to hơn" → phude) → thêm {"op":"app","do":"skill","key","auto":true} và CHỈ trả op trong phạm vi skill đó (nếu chưa biết cú pháp op của skill, chỉ trả op app này — app sẽ hỏi lại bạn kèm luật của skill); "reply" nói rõ đang dùng skill nào. Yêu cầu chung / nhiều việc thì sửa bình thường, không dùng auto.`;
 function skillRule(k) {
   return SKILL_RULES[k] ? `\n\n${SKILL_RULES[k]}\nThao tác ngoài phạm vi skill sẽ bị app bỏ. Khách nhờ việc ngoài phạm vi → ops rỗng, "reply" nhắc khách tắt skill (bấm ✕ ở nhãn skill) để làm việc đó.` : '';
 }
@@ -302,7 +314,7 @@ function buildPrompt(body) {
   const user = body.mode === 'plan'
     ? `Chế độ: plan (dựng từ đầu). Dự án:\n${proj}`
     : `Chế độ: edit. Khách nhờ: "${String(body.instruction || '').slice(0, 500)}"${body.target ? `\nMục khách đang chọn (target): ${body.target}` : ''}\nDự án:\n${proj}`;
-  return {system: systemPrompt(body.project) + skillRule(body.skill), user, max: 4000};
+  return {system: systemPrompt(body.project) + (body.mode === 'edit' ? APP_RULES : '') + skillRule(body.skill), user, max: 4000};
 }
 async function ai(body, env, url, ip, claude, cf, ub) {
   const {system, user, max, count} = buildPrompt(body);

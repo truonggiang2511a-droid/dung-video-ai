@@ -2,7 +2,7 @@
 import {loadFonts, duration, COLORS, ICONS, FONTS, W, H, SUB_STYLES, TEXT_STYLES, TEXT_MOTIONS, TEXT_PRESETS, TRANSITIONS, FILTERS, JUMP_TRANS, applyLook, tlOfSrc, srcAt, segStarts as segStartsOf, drawFrame, setFormat, GFX, GFX_MAP, HOOK_VARIANTS, brollRate} from './render.js';
 import {PACKS, packsFor, restyle, gfxStyle, packText} from './styles.js';
 import {store} from './store.js';
-import {newProject, applyOp, History, find, newText, uid, ITEM_TYPES, syncAttached} from './model.js';
+import {newProject, applyOp, History, find, newText, uid, ITEM_TYPES, TYPE_OF, syncAttached} from './model.js';
 import {SFX, SFX_MAP, playSfx} from './sfx.js';
 import {MOTIONS, searchLib, loadIndex, pruneAnims} from './library.js';
 import {FONT_CATS, ensureFont, ensureProjectFonts} from './fonts.js';
@@ -12,6 +12,7 @@ import {Player} from './player.js';
 import {Timeline} from './timeline.js';
 import {Cursor} from './cursor.js';
 import {SKILLS, SKILL_MAP, skillImpl, skillByCmd} from './skills.js';
+import {registerAction, registerState, registerUi, actsHtml, runActs, chipsHtml, localApp} from './brain.js';
 import './skill-impl.js';
 import {autoEdit, askAi, animateOps, aiHealth, TEXT_DENSITY, localKeys, keyLockups, timelinePhrases, numberLockups} from './ai.js';
 import {installCard, canExport} from './install.js';
@@ -240,6 +241,7 @@ async function closeEditor() {
 let aiSteps = null;
 function updateStage() {
   const p = ed.p;
+  renderChips();
   if (ed.busy && $('#vars')) $('#vars').hidden = true;
   $('#fmtLabel').textContent = `${GENRES[p.genre]?.short || 'Chung'} · ${p.format || '9:16'}`;
   const D = p.main ? duration(p) : 0;
@@ -1067,11 +1069,11 @@ const STEPS = [
   ['ke', 'Lên kịch bản dựng'],
   ['dung', 'Ghép cảnh, chữ, hiệu ứng'],
 ];
-async function runAuto() {
+async function runAuto(opt = {}) {
   const p = ed.p;
   if (!p.main || ed.busy) return;
   if (p.aiDone) {
-    const ok = await dialog({title: 'Dựng lại từ đầu?', body: 'AI sẽ dựng lại toàn bộ: cảnh phụ, chữ và hiệu ứng hiện tại được thay mới. Chỗ bạn muốn giữ thì nhờ AI sửa từng chỗ sẽ an toàn hơn.', ok: 'Dựng lại'});
+    const ok = opt.force || (await dialog({title: 'Dựng lại từ đầu?', body: 'AI sẽ dựng lại toàn bộ: cảnh phụ, chữ và hiệu ứng hiện tại được thay mới. Chỗ bạn muốn giữ thì nhờ AI sửa từng chỗ sẽ an toàn hơn.', ok: 'Dựng lại'}));
     if (!ok) return;
     const src = p.sources[p.main.src];
     p.main.segs = [{in: 0, out: src.duration}];
@@ -1152,11 +1154,14 @@ async function sendAi(q, target, prefix = '', ctxLabel = '') {
   updateStage();
   const typing = addMsg('ai', '<span class="dots"><i></i><i></i><i></i></span>');
   const before = ed.history.undo.length;
+  let acts = null;
   try {
     const r = await askAi(ed, prefix + q, target, {skill: ed.skill});
     const changed = ed.history.undo.length > before;
     $$('.msg-act [data-act="undoMsg"]').forEach((b) => (b.disabled = true));
-    typing.innerHTML = esc(r.reply) + (changed ? `<div class="msg-act"><span>${r.ops?.length || 1} thay đổi</span><button class="btn ghost xs" data-act="undoMsg">${icon(I.undo, 13)} Hoàn tác</button></div>` : '') + genProposals(r.gens);
+    const ask = SKILL_MAP[r.autoSkill];
+    typing.innerHTML = (ask ? `<span class="ctx sk">${ask.icon} AI dùng skill · ${esc(ask.name)}</span><br>` : '') + esc(r.reply) + (changed ? `<div class="msg-act"><span>${r.ops?.length || 1} thay đổi</span><button class="btn ghost xs" data-act="undoMsg">${icon(I.undo, 13)} Hoàn tác</button></div>` : '') + genProposals(r.gens) + actsHtml(r.acts);
+    acts = r.acts;
     toast(esc(r.reply), 6000);
     // điện thoại không hiện khung chat → đưa đề xuất tạo cảnh của trợ lý vào Kho › Tạo bằng AI (khách xem giá rồi bấm Tạo)
     if (r.gens?.length && !matchMedia('(min-width: 900px)').matches) {
@@ -1171,7 +1176,10 @@ async function sendAi(q, target, prefix = '', ctxLabel = '') {
     typing.textContent = 'Lỗi: ' + e.message;
   }
   ed.busy = false;
-  ed.changed(true, true);
+  // chỉ tính là sửa nội dung (bỏ duyệt) khi dự án thật sự đổi — câu hỏi / lệnh điều khiển app không làm mất duyệt
+  if (ed.p) ed.changed(true, ed.history.undo.length > before);
+  // hành động điều khiển app (brain.js) chạy SAU khi máy rảnh — vd AI dựng lại, gọi skill, mở hộp xuất
+  if (acts?.length) await runActs(acts);
 }
 function addMsg(who, html, safe = false) {
   const log = $('#chatlog');
@@ -2447,8 +2455,10 @@ async function boot() {
       closeSlash();
       if (slashCommand(q)) return;
     }
-    if (!q || !ed.p?.main) {
-      if (!ed.p?.main) toast('Thêm video chính trước đã nhé.');
+    if (!q) return;
+    // chưa có video: chỉ nhận lệnh điều khiển app (mở kho, kết nối AI, thêm video…) + câu hỏi
+    if (!ed.p?.main && !localApp(ed.p, q) && !/\?$|bao nhiêu|thế nào|làm sao|ở đâu|skill/i.test(q)) {
+      toast('Thêm video chính trước đã nhé.');
       return;
     }
     $('#chatIn').value = '';
@@ -3007,3 +3017,151 @@ function genProposals(gens) {
     })
     .join('');
 }
+
+// ================= BỘ NÃO ĐIỀU KHIỂN APP (brain.js, giai đoạn 3): AI chat điều khiển cả app =================
+// main.js chỉ ĐĂNG KÝ hành động + trạng thái; brain.js hiểu lệnh / kiểm op "app" của AI / hiện thẻ xác nhận.
+registerUi({
+  confirm: (title, body, ok) => dialog({title: esc(title), body: esc(body), ok: esc(ok)}),
+  mobile: () => !matchMedia('(min-width: 900px)').matches,
+  say: (m) => toast(esc(m)),
+});
+registerState(() => {
+  const p = ed.p;
+  if (!p) return {};
+  return {
+    sidePanel: $('#side')?.classList.contains('open') || matchMedia('(min-width: 900px)').matches ? $('#side [data-tab].on')?.dataset.tab || 'edit' : null,
+    libTab: ed.libTab || 'video',
+    skill: ed.skill || null,
+    keys: {chat: brain() || 'app', fal: hasKey('fal'), openai: hasKey('openai'), anthropic: hasKey('anthropic'), gemini: hasKey('gemini')},
+    hasVideo: !!p.main,
+    brollFiles: Object.values(p.sources || {}).filter((x) => x.kind === 'broll').length,
+    brollClips: p.broll?.length || 0,
+    texts: p.texts?.length || 0,
+    duration: p.main ? Math.round(duration(p) * 10) / 10 : 0,
+    aiDone: !!p.aiDone,
+    approved: !!p.approved,
+    playing: !!ed.player?.playing,
+    time: Math.round((ed.player?.T || 0) * 10) / 10,
+    selected: ed.sel || null,
+    genre: p.genre || 'chung',
+    format: p.format || '9:16',
+    pack: p.pack || null,
+    cutPace: p.cutPace || 'tight',
+    textDensity: p.textDensity || 'vua',
+    stockAuto: p.stockAuto !== false,
+    commands: SLASH.map(([c, d]) => `${c} — ${d}`),
+    buttons: 'Thanh trên: ‹ Dự án · AI dựng · Xuất video (chưa duyệt thì là “Duyệt & xuất”). Bảng phải: Chỉnh sửa / Lời thoại / Kho. Ô chat: nút Skill ▾, Kết nối AI, gõ / để xem lệnh.',
+  };
+});
+const desk = () => matchMedia('(min-width: 900px)').matches;
+registerAction('open', ({pane, tab}) => {
+  if (pane === 'keys') return openKeys();
+  if (pane === 'media') {
+    if (tab) ed.libTab = tab;
+    openPane('media');
+    return renderMedia();
+  }
+  if (pane === 'script') return openPane('script');
+  if (pane === 'video') {
+    select(null);
+    return openPane('edit');
+  }
+  if (pane === 'chat') {
+    if (!matchMedia('(min-width: 1200px)').matches || ui.chat === false) openPane('chat');
+    return $('#chatIn')?.focus();
+  }
+});
+registerAction('genre', ({key}) => setGenre(key));
+registerAction('format', ({key}) => {
+  setFormatOf(key);
+  toast(`Khổ hình: ${FORMATS[key].label}`);
+});
+registerAction('pack', ({key}) => pickPack(key));
+registerAction('density', ({key}) => {
+  manual(() => (ed.p.textDensity = key), {lock: false});
+  toast(`Chữ điểm nhấn: ${TEXT_DENSITY[key].label}`);
+});
+registerAction('pace', ({key}) => {
+  manual(() => (ed.p.cutPace = key), {lock: false});
+  toast(`Nhịp cắt: ${CUT_PACE[key].label}`);
+});
+registerAction('stock', ({on}) => {
+  manual(() => (ed.p.stockAuto = on), {lock: false});
+  toast(on ? 'AI sẽ tự lấy cảnh trám Pixabay khi video thiếu cảnh phụ' : 'AI không lấy cảnh Pixabay nữa — chỉ dùng cảnh của bạn');
+});
+registerAction('seek', ({t}) => {
+  if (!ed.p?.main) throw new Error('chưa có video');
+  ed.seek(Math.min(t, Math.max(0, duration(ed.p) - 0.05)));
+});
+registerAction('play', () => {
+  if (!ed.p?.main) throw new Error('chưa có video');
+  ed.player.play();
+});
+registerAction('pause', () => ed.player.pause());
+registerAction('select', ({id}) => {
+  const f = find(ed.p, id);
+  if (!f) throw new Error('không tìm thấy clip');
+  select({type: TYPE_OF[f.list], id});
+  if (!desk()) openSheet(true);
+});
+registerAction('skill', ({key, run}) => (key && run ? runSkill(key) : setSkill(key)));
+registerAction('auto', () => runAuto({force: true}), {confirm: () => !!ed.p?.aiDone});
+registerAction('approve', () => {
+  const p = ed.p;
+  if (!p.main) throw new Error('chưa có video');
+  p.approved = true;
+  queueSave();
+  updateStage();
+  toast('Đã duyệt bản này — bấm Xuất video khi sẵn sàng.');
+}, {confirm: true});
+// KHÔNG tự xuất: chỉ mở hộp (chưa duyệt thì hộp duyệt trước), khách bấm “Bắt đầu xuất”
+registerAction('export', () => openExport());
+registerAction('connect', () => openKeys());
+registerAction('gen', ({kind, prompt, dur}) => {
+  Object.assign(genState(), {kind, D: dur, start: 'text', ...(prompt ? {prompt} : {})});
+  ed.libTab = 'gen';
+  openPane('media');
+  renderMedia();
+  setTimeout(() => $('#genPrompt')?.focus(), 120);
+});
+registerAction('undo', () => undoRedo(-1));
+registerAction('addVideo', () => pick('main'));
+registerAction('addBroll', () => pick('broll'));
+
+// nhật ký chat luôn bám đáy khi khách đang ở đáy: câu trả lời dài ra (thẻ xác nhận, đề xuất) hoặc hàng gợi ý hiện làm khung thấp lại
+{
+  const log = $('#chatlog');
+  let stick = true;
+  const down = () => stick && (log.scrollTop = log.scrollHeight);
+  log.addEventListener('scroll', () => (stick = log.scrollHeight - log.scrollTop - log.clientHeight < 48));
+  new MutationObserver(down).observe(log, {childList: true, subtree: true, characterData: true});
+  if (window.ResizeObserver) new ResizeObserver(down).observe(log);
+}
+// GỢI Ý NHANH trong khung chat trống (máy tính: trong nhật ký chat; điện thoại: hàng chip trên ô chat khi bấm vào ô)
+let chipsKey = '';
+function renderChips() {
+  if (!ed.p) return;
+  const html = chipsHtml();
+  const em = $('#chatlog .chat-empty');
+  const inLog = !!em && desk();
+  if (html + inLog === chipsKey) return;
+  chipsKey = html + inLog;
+  if (em) {
+    em.querySelector('.chat-chips')?.remove();
+    em.insertAdjacentHTML('beforeend', html);
+  }
+  // hàng gợi ý trên ô chat (hiện khi bấm vào ô): điện thoại luôn; máy tính khi nhật ký chat đã có tin nhắn
+  const row = $('#chatChips');
+  if (row) row.innerHTML = inLog ? '' : html;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('#chatChips [data-chipq],#chatChips [data-chipact]')) e.preventDefault(); // giữ ô chat không mất tiêu điểm
+});
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-chipq],[data-chipact]');
+  if (!c) return;
+  if (c.dataset.chipact) return act(c.dataset.chipact === 'addVideo' ? 'addMain' : 'addBroll');
+  $('#chatIn').value = c.dataset.chipq;
+  $('#chat').requestSubmit();
+  $('#chatIn').blur();
+});
