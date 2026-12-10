@@ -1425,8 +1425,19 @@ function renderMedia() {
   if (tab === 'fx') {
     const lk = p.look || {};
     const sl = (k, l) => `<label class="fl">${l} <output>${Math.round((lk[k] || 0) * 100)}%</output><input type="range" min="0" max="1" step="0.05" value="${lk[k] || 0}" data-look="${k}"></label>`;
+    const sl2 = (k, l) => {
+      const v = +lk[k] || 0;
+      return `<label class="fl">${l} <output>${v > 0 ? '+' : ''}${Math.round(v * 100)}%</output><input type="range" min="-1" max="1" step="0.05" value="${v}" data-look="${k}"></label>`;
+    };
+    const hexOr = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
     box.innerHTML = `${head}<h5>Màu video</h5><div class="fx-grid">${FILTERS.map(([k, l]) => `<button class="fx-it${(lk.filter || 'none') === k ? ' on' : ''}" data-lookf="${k}"><canvas width="96" height="${Math.round((96 * H) / W)}" data-fxp="${k}"></canvas><small>${l}</small></button>`).join('')}</div>
       ${sl('amt', 'Độ mạnh màu')}
+      <h5>Chỉnh tay</h5>${sl2('exposure', 'Sáng tối')}${sl2('contrast', 'Tương phản')}${sl2('saturation', 'Bão hoà')}${sl2('temp', 'Nóng ↔ lạnh')}${sl2('tint', 'Hồng ↔ xanh lá')}
+      <label class="fl">Màu vùng tối (tô bóng)<input type="color" data-look="lift" value="${hexOr(lk.lift, '#2a3a5f')}"></label>
+      ${sl('liftAmt', 'Độ tô tối')}
+      <label class="fl">Màu vùng sáng (tô sáng)<input type="color" data-look="gain" value="${hexOr(lk.gain, '#ffdf9e')}"></label>
+      ${sl('gainAmt', 'Độ tô sáng')}
+      <button class="lnk" data-lookreset="1">Về mặc định phần chỉnh tay</button>
       <h5>Lớp phủ</h5>${sl('vignette', 'Tối 4 góc')}${sl('grain', 'Hạt phim')}${sl('leak', 'Lóe sáng trôi')}
       <label class="fl tog"><input type="checkbox" data-look="bars" ${lk.bars ? 'checked' : ''}> Viền điện ảnh (2 dải đen)</label>
       <h5>Chuyển cảnh ở chỗ cắt video chính</h5><div class="chips">${JUMP_TRANS.map(([k, l]) => `<button class="chip-b" data-alljump="${k}">${l}</button>`).join('')}<button class="chip-b" data-alljump="mix">Đa dạng</button></div>
@@ -1936,6 +1947,7 @@ async function openExport() {
   d.innerHTML = `<div class="dlg-card"><h3>Xuất video</h3>
     <div class="fl"><span>Chất lượng</span><div class="seg" id="xres"><button data-r="720">720p · nhẹ</button><button class="on" data-r="1080">1080p · nét</button></div></div>
     <p class="hint">Video dài ${fmt(D)}. Dựng ngay trên máy bạn — giữ màn hình sáng, không chuyển app trong lúc dựng.</p>
+    <label class="fl tog"><input type="checkbox" id="xnorm" ${p.loudNorm === false ? '' : 'checked'}> Chuẩn hoá âm lượng −14 LUFS (đề xuất bật — đăng TikTok/Reels không bị hạ tiếng)</label>
     <div class="dlg-act"><button class="btn ghost" data-x="close">Để sau</button><button class="btn primary" data-x="go">Bắt đầu xuất</button></div></div>`;
   let res = 1080;
   d.querySelector('#xres').onclick = (e) => {
@@ -1943,6 +1955,12 @@ async function openExport() {
     if (!b) return;
     res = +b.dataset.r;
     $$('#xres button').forEach((x) => x.classList.toggle('on', x === b));
+  };
+  d.onchange = (e) => {
+    if (e.target.id === 'xnorm') {
+      p.loudNorm = e.target.checked;
+      queueSave();
+    }
   };
   d.onclick = async (e) => {
     const x = e.target.closest('[data-x]')?.dataset.x;
@@ -2012,6 +2030,7 @@ async function doExport(res) {
   d.innerHTML = `<div class="dlg-card"><h3>${icon(I.check, 20)} Video đã xong</h3>
     <video src="${url}" controls playsinline class="xvid"></video>
     <p class="hint">${(blob.size / 1048576).toFixed(1).replace('.', ',')} MB · dựng trong ${secs} giây</p>
+    ${blob.loud && blob.loud.from != null && blob.loud.to != null ? `<p class="hint">Âm lượng: ${blob.loud.from.toFixed(1).replace('.', ',')} LUFS → ${blob.loud.to.toFixed(1).replace('.', ',')} LUFS (chuẩn −14)</p>` : ''}
     <div class="dlg-act">${canShare ? '<button class="btn ghost" data-x="share">Chia sẻ / Lưu vào Ảnh</button>' : ''}<a class="btn primary" href="${url}" download="${esc(name)}">Tải về máy</a></div>
     <button class="btn ghost wide" data-x="close">Đóng</button></div>`;
   d.onclick = async (e) => {
@@ -2355,6 +2374,8 @@ async function boot() {
     if (as) insertSfx(as.dataset.addsfx);
     const tp = e.target.closest('[data-preset]');
     if (tp) insertPreset(+tp.dataset.preset);
+    const lr = e.target.closest('[data-lookreset]');
+    if (lr) setLook({temp: 0, tint: 0, exposure: 0, contrast: 0, saturation: 0, liftAmt: 0, gainAmt: 0});
     const lf = e.target.closest('[data-lookf]');
     if (lf) setLook({filter: lf.dataset.lookf});
     const aj = e.target.closest('[data-alljump]');
@@ -2397,9 +2418,9 @@ async function boot() {
     if (lk) {
       const p = ed.p;
       if (!lookPushed) ed.history.push(p), (lookPushed = true);
-      p.look = {...(p.look || {}), [lk]: e.target.type === 'checkbox' ? e.target.checked : +e.target.value, by: 'user'};
+      p.look = {...(p.look || {}), [lk]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'color' ? e.target.value : +e.target.value, by: 'user'};
       const o = e.target.closest('label')?.querySelector('output');
-      if (o) o.textContent = Math.round(+e.target.value * 100) + '%';
+      if (o && e.target.type !== 'color') o.textContent = Math.round(+e.target.value * 100) + '%';
       p._rev++;
       ed.player.dirty = true;
       queueSave();

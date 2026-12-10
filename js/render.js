@@ -412,6 +412,35 @@ export function applyLook(ctx, look, T) {
       break;
   }
   ctx.globalCompositeOperation = 'source-over';
+  // Chỉnh tay (thiếu trường = bỏ qua, giữ nguyên hành vi cũ)
+  {
+    const adj = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : 0);
+    const hex = (s) => typeof s === 'string' && /^#[0-9a-fA-F]{6}$/.test(s);
+    const ex = adj(look.exposure, -1, 1);
+    if (ex > 0) blend(ctx, 'screen', '#ffffff', 0.35 * ex);
+    else if (ex < 0) blend(ctx, 'multiply', '#000000', 0.35 * -ex);
+    const tp = adj(look.temp, -1, 1);
+    if (tp > 0) blend(ctx, 'soft-light', '#ff9a3c', 0.5 * tp);
+    else if (tp < 0) blend(ctx, 'soft-light', '#3c8cff', 0.5 * -tp);
+    const ti = adj(look.tint, -1, 1);
+    if (ti > 0) blend(ctx, 'soft-light', '#ff5fb8', 0.35 * ti);
+    else if (ti < 0) blend(ctx, 'soft-light', '#4dff88', 0.35 * -ti);
+    const ct = adj(look.contrast, -1, 1);
+    if (ct > 0) blend(ctx, 'overlay', '#ffffff', 0.3 * ct);
+    else if (ct < 0) blend(ctx, 'overlay', '#808080', 0.3 * -ct);
+    const sa = adj(look.saturation, -1, 1);
+    if (sa > 0) blend(ctx, 'saturation', '#ff0000', 0.3 * sa);
+    else if (sa < 0) blend(ctx, 'saturation', '#808080', 0.5 * -sa);
+    if (hex(look.lift)) {
+      const a = adj(look.liftAmt, 0, 1);
+      if (a > 0) blend(ctx, 'multiply', look.lift, 0.45 * a);
+    }
+    if (hex(look.gain)) {
+      const a = adj(look.gainAmt, 0, 1);
+      if (a > 0) blend(ctx, 'screen', look.gain, 0.45 * a);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
   // loé sáng trôi (light leak)
   if (look.leak > 0) {
     ctx.globalCompositeOperation = 'screen';

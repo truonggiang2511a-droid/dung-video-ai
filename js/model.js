@@ -150,9 +150,28 @@ export function applyOp(p, o) {
         else p.main.segs[o.i].tr = o.tr;
       }
       break;
-    case 'look':
-      p.look = Object.assign(p.look || {filter: 'none', amt: 0.6, vignette: 0, grain: 0}, o.set);
+    case 'look': {
+      const set = {...(o.set || {})};
+      for (const f of ['temp', 'tint', 'exposure', 'contrast', 'saturation']) {
+        if (f in set) {
+          const v = set[f];
+          if (typeof v === 'number' && Number.isFinite(v)) set[f] = Math.max(-1, Math.min(1, v));
+          else delete set[f];
+        }
+      }
+      for (const f of ['liftAmt', 'gainAmt']) {
+        if (f in set) {
+          const v = set[f];
+          if (typeof v === 'number' && Number.isFinite(v)) set[f] = Math.max(0, Math.min(1, v));
+          else delete set[f];
+        }
+      }
+      for (const f of ['lift', 'gain']) {
+        if (f in set && !(typeof set[f] === 'string' && /^#[0-9a-fA-F]{6}$/.test(set[f]))) delete set[f];
+      }
+      p.look = Object.assign(p.look || {filter: 'none', amt: 0.6, vignette: 0, grain: 0}, set);
       break;
+    }
     case 'transcript':
       p.transcript = o.value;
       break;
