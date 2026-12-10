@@ -168,9 +168,9 @@ button:disabled{opacity:.4;cursor:default}
 .insp h4{margin:4px 0 12px;font-size:16px}
 .fl{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;font-size:12.5px;font-weight:700;color:var(--tx2)}
 .fl output{color:var(--acc);font-weight:700;margin-left:4px}
-.fl input:not([type]),.fl input[type=text],.fl textarea{height:44px;border-radius:var(--r);border:1px solid var(--line2);background:var(--well);padding:0 12px;font-size:15px;font-weight:600;color:var(--tx)}
+.fl input:not([type]),.fl input[type=text],.fl input[type=password],.fl select,.fl textarea{height:44px;border-radius:var(--r);border:1px solid var(--line2);background:var(--well);padding:0 12px;font-size:15px;font-weight:600;color:var(--tx)}
 .fl textarea{height:auto;padding:10px 12px;resize:none}
-.fl input:focus,.fl textarea:focus{outline:2px solid var(--acc);outline-offset:-1px}
+.fl input:focus,.fl textarea:focus,.fl select:focus{outline:2px solid var(--acc);outline-offset:-1px}
 .fl input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .fl.tog{flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--tx);min-height:44px}
 .fl.tog input{width:22px;height:22px;accent-color:var(--acc)}
@@ -423,13 +423,17 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;margin:0 1px;border:1px so
 .chip-set{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:16px;border:1px solid var(--line2);background:var(--card);color:var(--tx2);font:600 12px/1 inherit;cursor:pointer;margin-right:4px;max-width:46vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chip-set:hover{color:var(--tx);border-color:var(--mu)}
 /* kiểu phụ đề */
-.substyles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.substyles{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:6px}
 .sst{display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 4px 7px;border-radius:var(--r);border:1px solid transparent;background:#0b0c0e;color:var(--tx2);font:inherit;cursor:pointer;min-width:0}
 .sst i{font-style:normal;font-weight:800;font-size:12px;color:#fff;white-space:nowrap;text-shadow:0 0 2px #000,0 0 2px #000}
 .sst u{text-decoration:none;color:#ffd21f}
 .sst-box u{color:#111;background:#ffd21f;border-radius:3px;padding:0 3px;text-shadow:none}
 .sst-clean i{font-weight:600;background:rgba(255,255,255,.12);border-radius:4px;padding:1px 5px}
 .sst-pop u{color:#fff;opacity:.45}
+.sst-dim u{color:#fff;opacity:.45}
+.sst-underline u{color:#ffd21f;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+.sst-bigword u{font-size:15px}
+.sst-bigword i{font-size:11px}
 .sst small{font-size:11px}
 .sst.on{border-color:var(--accbd);color:var(--acc)}
 

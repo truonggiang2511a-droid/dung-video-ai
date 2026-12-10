@@ -31,7 +31,7 @@ export default {
     const cf = env.AI_OFF !== 'on' && !!env.AI; // AI miễn phí của Cloudflare: dùng khi chưa bật Claude, hoặc Claude lỗi / hết hạn mức
     const stock = env.STOCK_OFF !== 'on' && !!(env.PIXABAY_KEY || env.PIXABAY_VIDEO_KEY);
     try {
-      if (url.pathname === '/api/health') return json({ai: claude || cf, provider: claude ? 'claude' : cf ? 'cf' : null, stt, vision, stock});
+      if (url.pathname === '/api/health') return json({ai: claude || cf, provider: claude ? 'claude' : cf ? 'cf' : null, stt, vision, stock, byok: env.BYOK_OFF !== 'on'});
       if (url.pathname === '/api/stock') {
         if (!stock) return json({error: 'Kho Pixabay chưa bật (thiếu PIXABAY_KEY)'}, 503);
         if (env.STT_LIMIT) {
@@ -45,12 +45,19 @@ export default {
         return stockFile(url);
       }
       if (url.pathname === '/api/vision' && req.method === 'POST') {
-        if (!vision) return json({error: 'AI nhìn cảnh đang tắt'}, 503);
-        if (env.STT_LIMIT && !(await fromXuong(req, env, url.pathname))) {
+        const body = await req.json().catch(() => ({}));
+        const bk = parseByok(body.byok, env);
+        if (bk?.error) return json({error: bk.error}, 400);
+        if (!vision && !bk) return json({error: 'AI nhìn cảnh đang tắt'}, 503);
+        if (env.STT_LIMIT && !bk && !(await fromXuong(req, env, url.pathname))) {
           const {success} = await env.STT_LIMIT.limit({key: 'v:' + (req.headers.get('cf-connecting-ip') || 'x')});
           if (!success) return json({error: 'Gửi quá nhanh — thử lại sau 1 phút'}, 429);
         }
-        return json(await see(await req.json(), env));
+        if (env.STT_LIMIT && bk) {
+          const {success} = await env.STT_LIMIT.limit({key: 'byok-v:' + (req.headers.get('cf-connecting-ip') || 'x')});
+          if (!success) return json({error: 'Gửi quá nhanh — thử lại sau 1 phút'}, 429);
+        }
+        return json(await see(body, env, bk));
       }
       if (url.pathname === '/api/transcribe' && req.method === 'POST') {
         if (!stt) return json({error: 'Chép lời đang tắt'}, 503);
@@ -61,12 +68,15 @@ export default {
         return json(await transcribe(req, env, url));
       }
       if (url.pathname === '/api/ai' && req.method === 'POST') {
-        if (!claude && !cf) return json({error: 'AI chưa bật'}, 503);
+        const body = await req.json().catch(() => ({}));
+        const bk = parseByok(body.byok, env);
+        if (bk?.error) return json({error: bk.error}, 400);
+        if (!claude && !cf && !bk) return json({error: 'AI chưa bật'}, 503);
         if (env.STT_LIMIT) {
-          const {success} = await env.STT_LIMIT.limit({key: 'a:' + (req.headers.get('cf-connecting-ip') || 'x')});
+          const {success} = await env.STT_LIMIT.limit({key: (bk ? 'byok:' : 'a:') + (req.headers.get('cf-connecting-ip') || 'x')});
           if (!success) return json({error: 'Gửi quá nhanh — thử lại sau 1 phút'}, 429);
         }
-        return json(await ai(await req.json(), env, url, req.headers.get('cf-connecting-ip') || 'x', claude, cf));
+        return json(await ai(body, env, url, req.headers.get('cf-connecting-ip') || 'x', claude, cf, bk));
       }
       if (url.pathname.startsWith('/api/pro/')) return pro(req, url, env);
       // Xem chi tiêu Claude hôm nay (chỉ số tổng, không có dữ liệu khách)
@@ -126,7 +136,102 @@ const VISION_SCHEMA = {
   properties: {nhan: {type: 'string'}, tu_khoa: {type: 'array', items: {type: 'string'}}},
   required: ['nhan', 'tu_khoa'],
 };
-async function see(body, env) {
+// ---------- Tự gắn khóa AI của khách (BYOK): key chỉ qua Worker 1 lần rồi bỏ, không lưu, không ghi nhật ký ----------
+// Tắt khẩn cấp: BYOK_OFF = "on". Lỗi khóa → báo khách, TUYỆT ĐỐI không rơi xuống Claude của chủ app (đốt ngân sách).
+function parseByok(raw, env) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (env.BYOK_OFF === 'on') return {error: 'Tính năng tự gắn khóa AI đang tắt tạm thời'};
+  const key = String(raw.key || '').trim().slice(0, 400);
+  if (key.length < 8) return {error: 'Khóa AI chưa đúng — hãy dán lại khóa thật của bạn'};
+  const provider = raw.provider === 'anthropic' ? 'anthropic' : 'openai';
+  const baseURL = provider === 'anthropic' ? 'https://api.anthropic.com/v1' : safeBase(raw.baseURL);
+  if (!baseURL) return {error: 'Địa chỉ máy chủ AI không hợp lệ (cần https://, không dùng địa chỉ nội bộ)'};
+  return {provider, key, baseURL, model: String(raw.model || '').trim().slice(0, 120), visionModel: String(raw.visionModel || '').trim().slice(0, 120)};
+}
+function safeBase(s) {
+  let u;
+  try {
+    u = new URL(String(s || '').trim() || 'https://api.openai.com/v1');
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:') return null;
+  const h = u.hostname.toLowerCase();
+  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h === 'metadata.google.internal') return null;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) {
+    const [a, b] = h.split('.').map(Number);
+    if (a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return null;
+  }
+  if (h.startsWith('[')) return null; // không dùng IP dạng [::1] cho endpoint tùy ý
+  return u.origin + u.pathname.replace(/\/+$/, '');
+}
+const byokErr = (st, msg) => {
+  const m = String(msg || '').replace(/\s+/g, ' ').slice(0, 140);
+  if (st === 401 || st === 403) return 'Khóa AI bị từ chối — kiểm tra lại khóa của bạn';
+  if (st === 402 || /insufficient|quota|billing|balance/i.test(m)) return 'Tài khoản AI của bạn đã hết tiền hoặc hết hạn mức';
+  if (st === 429) return 'Hãng AI đang quá tải hoặc gửi quá nhanh — thử lại sau ít phút';
+  if (st === 404) return 'Sai tên model hoặc địa chỉ máy chủ AI — kiểm tra lại';
+  return 'Hãng AI lỗi (' + st + ')' + (m ? ': ' + m : '');
+};
+const fetchT = (url, init) => fetch(url, {...init, signal: AbortSignal.timeout(45000)});
+function parseJsonObj(text) {
+  const m = String(text || '').match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('AI trả lời không đúng dạng JSON');
+  return JSON.parse(m[0]);
+}
+async function byokText(bk, system, user, max) {
+  if (bk.provider === 'anthropic') {
+    const r = await fetchT('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {'x-api-key': bk.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
+      body: JSON.stringify({model: bk.model || 'claude-haiku-4-5', max_tokens: Math.max(64, max), system, messages: [{role: 'user', content: user}]}),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(byokErr(r.status, j.error?.message));
+    const text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+    return parseJsonObj(text);
+  }
+  const model = bk.model || 'gpt-4o-mini';
+  const call = (fmt) =>
+    fetchT(bk.baseURL + '/chat/completions', {
+      method: 'POST',
+      headers: {authorization: 'Bearer ' + bk.key, 'content-type': 'application/json'},
+      body: JSON.stringify({model, max_tokens: Math.max(64, max), ...(fmt ? {response_format: {type: 'json_object'}} : {}), messages: [{role: 'system', content: system}, {role: 'user', content: user}]}),
+    });
+  let r = await call(true);
+  let j = await r.json().catch(() => ({}));
+  if (!r.ok && /response_format|json_object|format/i.test(String(j.error?.message || ''))) {
+    r = await call(false);
+    j = await r.json().catch(() => ({}));
+  }
+  if (!r.ok) throw new Error(byokErr(r.status, j.error?.message));
+  return parseJsonObj(j.choices?.[0]?.message?.content || '');
+}
+async function byokVision(bk, img, prompt) {
+  const model = bk.visionModel || bk.model || (bk.provider === 'anthropic' ? 'claude-haiku-4-5' : 'gpt-4o-mini');
+  if (bk.provider === 'anthropic') {
+    const m = img.match(/^data:image\/(jpeg|png|webp);base64,(.*)$/s);
+    if (!m) throw new Error('Ảnh gửi AI không đúng dạng');
+    const r = await fetchT('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {'x-api-key': bk.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
+      body: JSON.stringify({model, max_tokens: 300, messages: [{role: 'user', content: [{type: 'image', source: {type: 'base64', media_type: 'image/' + m[1], data: m[2]}}, {type: 'text', text: prompt}]}]}),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(byokErr(r.status, j.error?.message));
+    return parseJsonObj((j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join(''));
+  }
+  const r = await fetchT(bk.baseURL + '/chat/completions', {
+    method: 'POST',
+    headers: {authorization: 'Bearer ' + bk.key, 'content-type': 'application/json'},
+    body: JSON.stringify({model, max_tokens: 300, messages: [{role: 'user', content: [{type: 'text', text: prompt}, {type: 'image_url', image_url: {url: img}}]}]}),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(byokErr(r.status, j.error?.message));
+  return parseJsonObj(j.choices?.[0]?.message?.content || '');
+}
+
+async function see(body, env, bk) {
   const items = (Array.isArray(body.items) ? body.items : []).slice(0, 8);
   const genre = String(body.genre || '').slice(0, 160);
   const tags = {};
@@ -134,16 +239,25 @@ async function see(body, env) {
     items.map(async (it) => {
       const img = String(it.img || '');
       if (!/^data:image\/(jpeg|png|webp);base64,/.test(img) || img.length > 220000) return;
-      const prompt = `Ảnh này ghép 3 khung hình (đầu, giữa, cuối) của MỘT cảnh quay phụ (B-roll) trong ${genre || 'video ngắn mạng xã hội Việt Nam'}.
+      const understand = body.mode === 'understand';
+      const prompt = understand
+        ? `Ảnh này là MỘT khung hình giữa video người nói trong ${genre || 'video ngắn mạng xã hội Việt Nam'}.
+Trả JSON: {"nhan": "chủ đề ngắn 2–5 chữ tiếng Việt có dấu của khoảnh khắc này (vd: phòng khách, giới thiệu nhà, cầm sản phẩm, nấu ăn, đường phố)", "chu_de": "1 câu tiếng Việt ngắn nói đoạn quanh khung hình này đang nói về việc gì", "tu_khoa": ["3–5 từ/cụm tiếng Việt có dấu quanh cảnh này"]}`
+        : `Ảnh này ghép 3 khung hình (đầu, giữa, cuối) của MỘT cảnh quay phụ (B-roll) trong ${genre || 'video ngắn mạng xã hội Việt Nam'}.
 Trả JSON: {"nhan": "tên cảnh 1–4 chữ tiếng Việt có dấu, cụ thể (vd: phòng khách, bếp, mặt tiền nhà, phòng ngủ, nhà vệ sinh, sân thượng, hẻm trước nhà, bát phở cận cảnh, đóng gói sản phẩm, màn hình điện thoại)", "tu_khoa": ["5–8 từ/cụm từ tiếng Việt có dấu mà người nói hay dùng khi nhắc tới thứ trong cảnh này, ưu tiên cụm 2 chữ cụ thể (vd: phòng khách, sofa, bếp, tủ lạnh, bồn rửa), KHÔNG dùng từ chung chung như nhà, đẹp, rộng, cái này"]}`;
       try {
-        const r = await env.AI.run(VISION_MODEL, {
+        let o = null;
+        if (bk) {
+          o = await byokVision(bk, img, prompt);
+        } else {
+          const r = await env.AI.run(VISION_MODEL, {
           messages: [{role: 'user', content: [{type: 'text', text: prompt}, {type: 'image_url', image_url: {url: img}}]}],
           response_format: {type: 'json_schema', json_schema: VISION_SCHEMA},
           max_tokens: 160,
           temperature: 0.2,
         });
-        let o = r.response;
+          o = r.response;
+        }
         if (typeof o === 'string') {
           const m = o.match(/\{[\s\S]*\}/);
           o = m ? JSON.parse(m[0]) : null;
@@ -152,7 +266,8 @@ Trả JSON: {"nhan": "tên cảnh 1–4 chữ tiếng Việt có dấu, cụ th�
         const clean = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
         const nhan = clean(o.nhan);
         const tu = [...new Set((Array.isArray(o.tu_khoa) ? o.tu_khoa : []).map(clean).filter((x) => x.length > 1))].slice(0, 10);
-        if (nhan) tags[String(it.id).slice(0, 40)] = {nhan, tu_khoa: tu};
+        const chu_de = understand ? String(o.chu_de || '').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+        if (nhan) tags[String(it.id).slice(0, 40)] = {nhan, tu_khoa: tu, ...(chu_de ? {chu_de} : {})};
       } catch (e) {
         tags[String(it.id).slice(0, 40)] = {error: String(e.message || e).slice(0, 120)};
       }
@@ -244,7 +359,7 @@ Các op được phép:
 - {"op":"look","set":{"filter","amt","vignette","grain","leak","bars"}} màu video: none|bright|vivid|warm|cool|film|vintage|moody|bw, amt 0.3–0.7 (nhẹ tay; khách tự chỉnh — "by":"user" — thì không đổi).
 - {"op":"add","list":"zooms","item":{"start","dur","scale","kind"}} kind: (bỏ trống) = đẩy vào rồi giữ lúc nhấn ý, dur 2–3 s; "punch" = zoom giật tức thì suốt đoạn (đặt từ chỗ cắt này tới chỗ cắt kế, xen kẽ chặt/rộng để che vết cắt lộ trên mặt người nói); "push" = đẩy máy chậm suốt đoạn nói dài không cắt. scale 1.05–1.12.
 - {"op":"update","id","set":{...}} / {"op":"remove","id"} — với texts, broll, zooms đã có.
-- {"op":"subs","set":{"on","size","y","color","style","hl"}} (style: karaoke = chữ đang nói đổi màu | box = hộp màu | pop = bật từng chữ | clean = tối giản; hl = màu nhấn hex) · {"op":"cta","set":{"on","text"}} (câu kết mặc định: "${g.cta || 'THEO DÕI ĐỂ XEM THÊM'}") · {"op":"music","set":{"vol"}}
+- {"op":"subs","set":{"on","size","y","color","style","hl"}} (style: karaoke = chữ đang nói đổi màu | box = hộp màu | pop = bật từng chữ | clean = tối giản | dim = chữ đã nói mờ đi | underline = gạch chân chữ đang nói | bigword = chữ to từng từ; hl = màu nhấn hex) · {"op":"cta","set":{"on","text"}} (câu kết mặc định: "${g.cta || 'THEO DÕI ĐỂ XEM THÊM'}") · {"op":"music","set":{"vol"}}
 
 LUẬT BẮT BUỘC:
 1. KHÔNG bịa số liệu. Số/giá trên hình phải đúng lời người nói trong words. Không viết "rẻ nhất", "tốt nhất" nếu người nói không nói. Không đưa số điện thoại lên hình.
@@ -257,6 +372,7 @@ Chỉ trả JSON, không giải thích thêm.`;
 
 // ---------- Gọi AI hiểu lời: Claude (qua trạm Mỹ, có giới hạn) → không được thì AI miễn phí của Cloudflare ----------
 function buildPrompt(body) {
+  if (body.mode === 'ping') return {system: 'Trả đúng JSON này, không thêm gì khác: {"ok":true}', user: 'ok', max: 16};
   if (body.mode === 'highlight') {
     const lines = (Array.isArray(body.phrases) ? body.phrases : []).slice(0, 150).map(([s, t]) => `[${(+s).toFixed(1)}] ${String(t).slice(0, 200)}`).join('\n');
     const count = Math.max(1, Math.min(20, +body.count || 5));
@@ -282,12 +398,17 @@ function buildPrompt(body) {
     : `Chế độ: edit. Khách nhờ: "${String(body.instruction || '').slice(0, 500)}"${body.target ? `\nMục khách đang chọn (target): ${body.target}` : ''}\nDự án:\n${proj}`;
   return {system: systemPrompt(body.project), user, max: 4000};
 }
-async function ai(body, env, url, ip, claude, cf) {
+async function ai(body, env, url, ip, claude, cf, bk) {
   const {system, user, max, count} = buildPrompt(body);
   let out = null;
   let provider = '';
   let note = '';
-  if (claude) {
+  if (bk) {
+    // Khách dùng khóa của họ: gọi thẳng, không qua sổ hạn mức của chủ app; lỗi thì báo khách, không rơi xuống khóa chủ.
+    out = await byokText(bk, system, user, max);
+    provider = 'byok';
+    if (body.mode === 'ping') return {ok: true, provider, model: bk.provider === 'anthropic' ? bk.model || 'claude-haiku-4-5' : bk.model || 'gpt-4o-mini'};
+  } else if (claude) {
     try {
       out = await claudeJson(env, system, user, max, ip);
       provider = 'claude';

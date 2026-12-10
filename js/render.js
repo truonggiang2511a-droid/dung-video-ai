@@ -2012,6 +2012,9 @@ export const SUB_STYLES = {
   box: {label: 'Hộp màu', upper: true, size: 92},
   pop: {label: 'Bật từng chữ', upper: false, size: 92},
   clean: {label: 'Tối giản', upper: false, size: 66},
+  dim: {label: 'Mờ chữ cũ', upper: true, size: 96},
+  underline: {label: 'Gạch chân', upper: true, size: 92},
+  bigword: {label: 'Chữ to từng từ', upper: true, size: 96},
 };
 const isNum = (w) => /\d/.test(w);
 function lightColor(hex) {
@@ -2075,12 +2078,12 @@ function drawSubs(ctx, p, T, low) {
     const cx = x + ww / 2;
     x += ww + gap * k;
     const started = T >= w.s;
-    if (style === 'pop' && !started) return;
+    if ((style === 'pop' || style === 'bigword') && !started) return;
     const pp = started ? clamp((T - w.s) / 0.14) : 0;
     const bounce = i === act ? 1 + 0.14 * Math.sin(Math.min(1, pp) * Math.PI) * (1 - pp * 0.3) + 0.04 : 1;
     ctx.save();
     ctx.translate(cx, y + (style === 'pop' ? (1 - pp) * 18 : 0));
-    let sc = k * (style === 'pop' ? 0.6 + 0.4 * easeOut(pp) + Math.sin(pp * Math.PI) * 0.08 : bounce);
+    let sc = k * (style === 'pop' ? 0.6 + 0.4 * easeOut(pp) + Math.sin(pp * Math.PI) * 0.08 : style === 'bigword' ? (i === act ? 1 + 0.28 * Math.sin(Math.min(1, pp) * Math.PI) : 0.85) : bounce);
     ctx.scale(sc, sc);
     if (style === 'pop') ctx.globalAlpha *= Math.min(1, pp * 1.4);
     let fill = base;
@@ -2096,7 +2099,8 @@ function drawSubs(ctx, p, T, low) {
       ctx.fill();
       fill = lightColor(hl) ? '#111111' : '#ffffff';
     } else {
-      if (style === 'karaoke' && i === act) fill = hl;
+      if (style === 'dim' && act >= 0 && i < act) fill = '#9aa0a6';
+      else if ((style === 'karaoke' || style === 'underline' || style === 'dim' || style === 'bigword') && i === act) fill = hl;
       else if (isNum(w.w) && style !== 'box') fill = hl;
       // bóng đổ giả (chữ đen lệch xuống) thay shadowBlur: phụ đề vẽ MỖI khung, shadowBlur trên iPhone rất chậm
       ctx.lineWidth = size * 0.16;
@@ -2107,6 +2111,11 @@ function drawSubs(ctx, p, T, low) {
     }
     ctx.fillStyle = fill;
     ctx.fillText(w.t, 0, 2);
+    if (style === 'underline' && i === act) {
+      ctx.fillStyle = hl;
+      roundRect(ctx, -widths[i] / 2, size * 0.52, widths[i], size * 0.13, size * 0.06);
+      ctx.fill();
+    }
     ctx.restore();
   });
   ctx.restore();

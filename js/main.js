@@ -55,16 +55,16 @@ function toast(msg, ms = 4200) {
   clearTimeout(toastT);
   toastT = setTimeout(() => t.classList.remove('on'), ms);
 }
-function dialog({title, body, ok = 'Đồng ý', cancel = 'Huỷ', danger = false}) {
+function dialog({title, body, ok = 'Đồng ý', cancel = 'Huỷ', danger = false, extra = ''}) {
   return new Promise((res) => {
     const d = $('#dlg');
-    d.innerHTML = `<div class="dlg-card" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h3 id="dlgT">${title}</h3><div class="dlg-body">${body}</div><div class="dlg-act">${cancel ? `<button class="btn ghost" data-v="0">${cancel}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" data-v="1">${ok}</button></div></div>`;
+    d.innerHTML = `<div class="dlg-card" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h3 id="dlgT">${title}</h3><div class="dlg-body">${body}</div><div class="dlg-act">${cancel ? `<button class="btn ghost" data-v="0">${cancel}</button>` : ''}${extra ? `<button class="btn ghost" data-v="2">${extra}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" data-v="1">${ok}</button></div></div>`;
     d.hidden = false;
     d.onclick = (e) => {
       const b = e.target.closest('[data-v]');
       if (!b && e.target !== d) return;
       d.hidden = true;
-      res(b ? b.dataset.v === '1' : false);
+      res(b ? (b.dataset.v === '1' ? true : b.dataset.v === '2' ? 'fix' : false) : false);
     };
   });
 }
@@ -655,9 +655,10 @@ function renderInspector() {
         <button class="qa" data-act="subs">${icon(I.sub)}<span>Phụ đề</span></button>
       </div>
       <div class="fl"><span>Thể loại video <small class="muted">— AI dựng theo kiểu này</small></span><div class="chips">${Object.entries(GENRES).map(([k, g]) => `<button class="chip-b${p.genre === k ? ' on' : ''}" data-genre="${k}" title="${esc(g.desc)}">${g.label}</button>`).join('')}</div></div>
-      <div class="fl"><span>Phong cách <small class="fcount">${p.pack ? (p.packBy === 'user' ? 'bạn chọn' : 'AI chọn') + ' · ' + esc(PACKS[p.pack]?.name || '') : 'AI chọn khi dựng'}</small></span>
+      <div class="fl"><span>Phong cách <small class="fcount">${packsFor(p.genre).length} mẫu · ${esc(GENRES[p.genre]?.label || '')} · ${p.pack ? (p.packBy === 'user' ? 'bạn chọn' : 'AI chọn') + ' · ' + esc(PACKS[p.pack]?.name || '') : 'AI chọn khi dựng'}</small></span>
         <div class="pk-grid">${packsFor(p.genre).map((x) => `<button class="pk-it${p.pack === x.key ? ' on' : ''}" data-pack="${x.key}" title="${esc(x.desc)}"><canvas width="120" height="${Math.round((120 * H) / W)}" data-pkp="${x.key}"></canvas><small>${esc(x.name)}</small></button>`).join('')}</div>
         ${p.packBy === 'user' ? '<button class="lnk" data-pack="auto">Để AI chọn phong cách</button>' : ''}</div>
+      <button class="btn ghost wide" data-act="byokOpen" style="margin-bottom:12px">AI của tôi — tự gắn khóa Claude / OpenAI</button>
       <div class="fl"><span>Nhịp cắt khoảng lặng <small class="fcount">AI cắt chỗ ngừng nói</small></span><div class="seg">${Object.entries(CUT_PACE).map(([k, v]) => `<button class="${(p.cutPace || 'tight') === k ? 'on' : ''}" data-pace="${k}">${v.label}</button>`).join('')}</div></div>
       <div class="fl"><span>Chữ điểm nhấn <small class="fcount">số liệu, giá, ý chính</small></span><div class="seg">${Object.entries(TEXT_DENSITY).map(([k, v]) => `<button class="${(p.textDensity || 'vua') === k ? 'on' : ''}" data-density="${k}">${v.label}</button>`).join('')}</div></div>
       <div class="fl"><span>Khổ hình</span><div class="fmts">${Object.entries(FORMATS).map(([k, f]) => `<button class="fmt${p.format === k ? ' on' : ''}" data-format="${k}" title="${esc(f.note)}"><i style="aspect-ratio:${f.w}/${f.h}"></i><b>${k}</b><small>${esc(f.note.split(',')[0])}</small></button>`).join('')}</div></div>
@@ -856,6 +857,8 @@ async function act(a, el) {
       return pick('music');
     case 'ai':
       return runAuto();
+    case 'byokOpen':
+      return openUiSettings(relayout);
     case 'addText': {
       const t = newText(ed.player.T, {main: 'CHỮ MỚI', lead: '', locked: true});
       manual(() => p.texts.push(t));
@@ -1417,7 +1420,7 @@ function renderMedia() {
     const sl = (k, l) => `<label class="fl">${l} <output>${Math.round((lk[k] || 0) * 100)}%</output><input type="range" min="0" max="1" step="0.05" value="${lk[k] || 0}" data-look="${k}"></label>`;
     box.innerHTML = `${head}<h5>Màu video</h5><div class="fx-grid">${FILTERS.map(([k, l]) => `<button class="fx-it${(lk.filter || 'none') === k ? ' on' : ''}" data-lookf="${k}"><canvas width="96" height="${Math.round((96 * H) / W)}" data-fxp="${k}"></canvas><small>${l}</small></button>`).join('')}</div>
       ${sl('amt', 'Độ mạnh màu')}
-      <h5>Lớp phủ</h5>${sl('vignette', 'Tối 4 góc')}${sl('grain', 'Hạt phim')}${sl('leak', 'Loé sáng trôi')}
+      <h5>Lớp phủ</h5>${sl('vignette', 'Tối 4 góc')}${sl('grain', 'Hạt phim')}${sl('leak', 'Lóe sáng trôi')}
       <label class="fl tog"><input type="checkbox" data-look="bars" ${lk.bars ? 'checked' : ''}> Viền điện ảnh (2 dải đen)</label>
       <h5>Chuyển cảnh ở chỗ cắt video chính</h5><div class="chips">${JUMP_TRANS.map(([k, l]) => `<button class="chip-b" data-alljump="${k}">${l}</button>`).join('')}<button class="chip-b" data-alljump="mix">Đa dạng</button></div>
       <p class="hint" style="margin:-4px 0 12px">Áp mỗi ~5 giây một lần, chỗ cắt không bị cảnh phụ che.</p>
@@ -1879,12 +1882,34 @@ async function openExport() {
   if (!p.main) return;
   ed.player.pause();
   if (!p.approved) {
+    // Chấm điểm bản nháp trước khi duyệt: chữ tràn khung / chồng nhau / chìm nền (không sửa gì, chỉ báo)
+    let score = null;
+    let fixes = [];
+    try {
+      const kt = await import('./kho-tour.js');
+      ({score, fixes} = await kt.scoreDraft(p));
+    } catch (e) {}
+    const fixable = fixes.filter((f) => f.after);
+    const scoreHtml = score === null ? '' : `<p><b>Chấm điểm bản nháp: ${score}/100</b>${fixes.length ? ` — còn ${fixes.length} chỗ nên sửa:` : ' — ổn, không thấy lỗi chữ.'}</p>${fixes.length ? `<ul style="margin:4px 0 8px;padding-left:18px">${fixes.slice(0, 4).map((f) => `<li>${esc(f.say)}</li>`).join('')}</ul>` : ''}`;
     const ok = await dialog({
       title: 'Duyệt bản nháp',
-      body: `<p>Bạn đã xem hết bản xem nhanh và ưng ý chưa?</p><p class="hint">Đồng ý thì app mới dựng file video chất lượng cao. Muốn sửa thêm cứ bấm <b>Xem lại</b>.</p>`,
+      body: `${scoreHtml}<p>Bạn đã xem hết bản xem nhanh và ưng ý chưa?</p><p class="hint">Đồng ý thì app mới dựng file video chất lượng cao. Muốn sửa thêm cứ bấm <b>Xem lại</b>${fixable.length ? ', hoặc <b>Tự sửa giúp tôi</b> để app sửa các chỗ trên' : ''}.</p>`,
       ok: 'Đồng ý, xuất video',
       cancel: 'Xem lại',
+      extra: fixable.length ? 'Tự sửa giúp tôi' : '',
     });
+    if (ok === 'fix') {
+      for (const f of fixable) {
+        try {
+          applyOp(p, {op: 'update', id: f.id, set: f.after});
+        } catch (e) {}
+      }
+      ed.changed(true);
+      toast(`Đã sửa ${fixable.length} chỗ — xem lại bản nháp rồi bấm Xuất lần nữa`);
+      ed.seek(0);
+      ed.player.play();
+      return;
+    }
     if (!ok) {
       ed.seek(0);
       ed.player.play();
