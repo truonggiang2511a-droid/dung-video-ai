@@ -83,8 +83,8 @@ async function decodePreviewAudio(blob) {
   const track = await input.getPrimaryAudioTrack();
   if (!track) return null;
   if (!(await track.canDecode())) {
-    const {decodeWhole} = await import('./media.js');
-    return decodeWhole(blob, PREVIEW_RATE);
+    const {decodeWholeAdaptive} = await import('./media.js');
+    return decodeWholeAdaptive(blob, PREVIEW_RATE);
   }
   const total = await input.computeDuration();
   const out = new Float32Array(Math.ceil(total * PREVIEW_RATE) + PREVIEW_RATE);
@@ -185,7 +185,7 @@ export class Player {
     this.getBlob = getBlob;
     for (const [id, src] of Object.entries(p.sources)) {
       if (this.urls[id]) continue;
-      if (src.proxy === 'pending' && src.kind !== 'music') {
+      if ((src.proxy === 'pending' || src.proxy === 'fail') && src.kind !== 'music') {
         // trình duyệt không phát được file gốc, bản xem nhanh đang đổi chạy nền → khung tĩnh giải mã từng khung
         const blob = await getBlob(src.fileKey);
         if (!blob || this.urls[id]) continue;

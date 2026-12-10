@@ -138,7 +138,8 @@ export async function makeProxy(blob, kind, onProgress, hold = {}) {
   const dw = track.displayWidth || track.codedWidth;
   const dh = track.displayHeight || track.codedHeight;
   const big = Math.max(dw, dh);
-  const long = big >= 2560 ? Math.min(1920, big / 2) : Math.min(1280, big);
+  const dur = await input.computeDuration().catch(() => 0);
+  const long = dur > 180 ? Math.min(960, big) : big >= 2560 ? Math.min(1920, big / 2) : Math.min(1280, big); // video dài: bản xem nhanh nhỏ hơn cho nhẹ máy/bộ nhớ
   const k = Math.min(1, long / big);
   const even = (x) => Math.max(2, Math.round(x / 2) * 2);
   const video = {codec: 'avc', quality: m.QUALITY_MEDIUM, keyFrameInterval: 1};
@@ -175,7 +176,9 @@ export async function mbThumbs(blob, n, height = 96) {
   const sink = new m.CanvasSink(track, {width: w, height, fit: 'fill', poolSize: 1});
   const keys = new m.EncodedPacketSink(track);
   const out = [];
+  const t0mb = Date.now();
   for (let i = 0; i < n; i++) {
+    if (i > 0 && out.length >= 2 && Date.now() - t0mb > 9000) break; // quá 9 giây thì dừng — có vài ảnh vẫn vẽ timeline được, không bắt khách chờ cả phút
     // lấy đúng khung gốc gần nhất → chỉ giải mã 1 khung/ảnh (4K HEVC: giải mã tới giữa nhóm khung rất chậm)
     let t = Math.min(dur - 0.05, ((i + 0.5) / n) * dur);
     const kp = await keys.getKeyPacket(t, {metadataOnly: true}).catch(() => null);
@@ -247,7 +250,8 @@ export async function analyzeAudio(blob, onProgress) {
   const total = await input.computeDuration();
   // iPhone iOS < 26 chưa có AudioDecoder (WebCodecs) → giải mã cả file bằng Web Audio
   const sink = (await track.canDecode()) ? new m.AudioBufferSink(track) : {buffers: async function* () {
-    yield {buffer: await decodeWhole(blob, 16000), timestamp: 0};
+    if (blob.size > 120e6) yield* decodeChunks(blob, 16000); // file lớn: giải mã từng đoạn, không nạp cả file vào bộ nhớ
+    else yield {buffer: await decodeWhole(blob, 16000), timestamp: 0};
   }};
   const win = 0.02;
   const rms = [];
@@ -292,6 +296,7 @@ export async function analyzeAudio(blob, onProgress) {
       }
     }
     if (onProgress && total) onProgress(Math.min(1, (timestamp + buffer.duration) / total));
+    if (buffer.duration >= 1) await new Promise((r) => setTimeout(r, 0)); // nhường trình duyệt vẽ giao diện — video dài không đóng băng máy
   }
   const peaks = [];
   for (let i = 0; i < rms.length; i += 5) peaks.push(Math.max(...rms.slice(i, i + 5)));
@@ -372,14 +377,18 @@ export function voicing(pcm16, win = 0.02) {
     if (s + M + L1 >= n) break;
     const e0 = sq[s + M] - sq[s];
     if (e0 < 1e-9) continue;
+    if (e0 / M < 6.25e-6) continue; // RMS dưới 0,0025 ≈ im lặng — khỏi tốn tự tương quan cho khung không có tiếng
     let best = 0;
-    for (let L = L0; L <= L1; L++) {
+    for (let L = L0; L <= L1; L += 2) {
       let c = 0;
       for (let k = 0; k < M; k++) c += x[s + k] * x[s + k + L];
       if (c <= 0) continue;
       const e1 = sq[s + L + M] - sq[s + L];
       const r = c / Math.sqrt(e0 * e1 + 1e-12);
-      if (r > best) best = r;
+      if (r > best) {
+        best = r;
+        if (best > 0.93) break;
+      }
     }
     out[f] = best;
   }
@@ -550,6 +559,54 @@ export async function decodeWhole(blob, sampleRate) {
   });
 }
 
+// Giải mã tiếng theo ĐOẠN 60 giây (file lớn/không có AudioDecoder): mỗi đoạn đổi sang WAV nhỏ trong bộ nhớ rồi giải mã —
+// bộ nhớ bị chặn ở mức 1 đoạn thay vì cả file (video 5 phút/4K hàng trăm MB nạp cả vào bộ nhớ là thoát app trên điện thoại).
+export async function* decodeChunks(blob, sampleRate) {
+  const m = await engine();
+  const probe = new m.Input({source: new m.BlobSource(blob), formats: m.ALL_FORMATS});
+  const total = await probe.computeDuration().catch(() => 0);
+  if (!total) {
+    yield {buffer: await decodeWhole(blob, sampleRate), timestamp: 0};
+    return;
+  }
+  const ac = new OfflineAudioContext(1, 1, sampleRate);
+  const SEG = 60;
+  for (let s = 0; s < total; s += SEG) {
+    const e = Math.min(total, s + SEG);
+    const input = new m.Input({source: new m.BlobSource(blob), formats: m.ALL_FORMATS});
+    const target = new m.BufferTarget();
+    const conv = await m.Conversion.init({input, output: new m.Output({format: new m.WavOutputFormat(), target}), video: {discard: true}, audio: {codec: 'pcm-s16'}, trim: {start: s, end: e}});
+    if (!conv.isValid) throw new Error('Máy này không giải mã được tiếng của file này');
+    await conv.execute();
+    const buf = await new Promise((res, rej) => {
+      const pr = ac.decodeAudioData(target.buffer.slice(0), res, rej);
+      if (pr && pr.then) pr.then(res, rej);
+    });
+    yield {buffer: buf, timestamp: s};
+  }
+}
+
+// Một AudioBuffer duy nhất từ decodeChunks (file nhỏ đi đường cũ decodeWhole cho nhanh)
+export async function decodeWholeAdaptive(blob, sampleRate) {
+  if (blob.size <= 120e6) return decodeWhole(blob, sampleRate);
+  const parts = [];
+  let totalLen = 0;
+  for await (const {buffer} of decodeChunks(blob, sampleRate)) {
+    parts.push(buffer);
+    totalLen += buffer.length;
+  }
+  if (!parts.length) throw new Error('Máy này không giải mã được tiếng của file này');
+  const ac = new OfflineAudioContext(1, 1, sampleRate);
+  const out = ac.createBuffer(1, totalLen, sampleRate);
+  const ch = out.getChannelData(0);
+  let off = 0;
+  for (const b of parts) {
+    ch.set(b.getChannelData(0), off);
+    off += b.length;
+  }
+  return out;
+}
+
 // WAV 16 kHz mono 16-bit để gửi phiên âm
 export function wav16(pcm) {
   const n = pcm.length;
@@ -606,7 +663,8 @@ export async function importFile(p, file, kind, onMsg, extra = {}) {
   const _t = performance.now(); // bản xem nhanh đổi chạy nền (main.js runProxies), file gốc giữ để xuất
   if (!isAudio) {
     try {
-      src.thumbs = proxy ? await mbThumbs(file, kind === 'main' ? 14 : 1) : await thumbs(file, kind === 'main' ? 14 : 1);
+      const dn = meta?.duration > 240 ? 10 : meta?.duration > 120 ? 12 : 14; // video dài: ít ảnh timeline hơn cho nhẹ máy
+      src.thumbs = proxy ? await mbThumbs(file, kind === 'main' ? dn : 1) : await thumbs(file, kind === 'main' ? dn : 1);
     } catch (e) {
       src.thumbs = [];
     }

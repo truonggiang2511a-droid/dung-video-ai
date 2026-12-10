@@ -376,6 +376,8 @@ async function runProxies() {
       px.pct = 0;
       px.left = list.length;
       renderStatus();
+      await new Promise((r) => setTimeout(r, 2500)); // chờ ảnh timeline/trình phát ổn định rồi mới đổi bản xem nhanh — đỡ giật máy lúc vừa tải lên
+      if (ed.p !== p) break;
       const t0 = performance.now();
       try {
         const blob = await ed.getBlob(src.fileKey);
@@ -2192,7 +2194,11 @@ async function boot() {
     $('#btnPlay').setAttribute('aria-label', on ? 'Tạm dừng' : 'Phát');
   };
   ed.player.onEnd = () => renderStatus();
-  ed.player.onNeedProxy = () => toast(`Đang tạo bản xem nhanh (${Math.round(px.pct * 100)}%) — xong là phát mượt. Trong lúc chờ vẫn tua xem từng khung, AI dựng được ngay.`, 4000);
+  ed.player.onNeedProxy = () => {
+    const s = ed.p?.main && ed.p.sources[ed.p.main.src];
+    if (s?.proxy === 'fail') return toast('Bản xem nhanh tạo không được — vẫn tua xem từng khung và AI dựng được ngay. Bấm “Sửa video” ở thanh trạng thái để đổi định dạng và phát bình thường.', 6000);
+    return toast(`Đang tạo bản xem nhanh (${Math.round(px.pct * 100)}%) — xong là phát mượt. Trong lúc chờ vẫn tua xem từng khung, AI dựng được ngay.`, 4000);
+  };
   ed.player.onMainError = () => {
     ed.mainBad = true;
     renderStatus();

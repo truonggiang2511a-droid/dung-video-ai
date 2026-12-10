@@ -8,6 +8,7 @@ export {
   EncodedPacketSink,
   Output,
   Mp4OutputFormat,
+  WavOutputFormat,
   BufferTarget,
   CanvasSource,
   AudioBufferSource,
