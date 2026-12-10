@@ -10,6 +10,7 @@ import {recipeOf, recipesFor, industryPlan} from './recipes.js';
 import {reviewPlan, kitTour} from './kho-tour.js';
 import {stockSearch, stockImport, stockAllowed, stockWant} from './stock.js';
 import {ensureFont} from './fonts.js';
+import {avoidFaces} from './faces.js';
 
 // ---------- Gọi máy chủ ----------
 let health = null;
@@ -1669,6 +1670,14 @@ export async function autoEdit(ed, log) {
   rest.sort((a, b) => (order[a.list] ?? 3) - (order[b.list] ?? 3) || (a.item?.start || 0) - (b.item?.start || 0));
   await animateOps(ed, rest, {fastAfter: 14, budget: 16});
   ed.cur.step = '';
+  // chữ né mặt: lỗi (máy cũ, không tải được mô hình) thì giữ bố cục như cũ
+  try {
+    log('dung', 'run', 'Dời chữ khỏi mặt người nói');
+    const n = await avoidFaces(p, ed.getBlob);
+    if (n) log('dung', 'run', `Dời ${n} chỗ chữ khỏi mặt người nói`);
+  } catch (e) {
+    console.warn('avoidFaces', e);
+  }
   log('dung', 'ok', 'Xong phần dựng');
   p.aiDone = true;
   ed.changed(true);

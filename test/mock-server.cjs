@@ -6,7 +6,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..', 'site');
 const M = '/home/claude/testmedia/stock/';
 const port = +(process.argv[2] || 8791);
-const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4'};
+const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.mjs': 'text/javascript', '.wasm': 'application/wasm'};
 const log = [];
 const json = (res, o, s = 200) => {
   res.writeHead(s, {'content-type': 'application/json'});

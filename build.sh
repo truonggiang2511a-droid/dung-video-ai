@@ -7,4 +7,6 @@ npx esbuild app=js/main.js --bundle --splitting --format=esm --minify --target=e
 cp index.html site/index.html
 cp css/app.css site/app.css
 cp -r public/* site/
+# bộ chạy mô hình tìm mặt (js/faces.js), chỉ tải khi AI dựng
+mkdir -p site/ort && cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{wasm,mjs} site/ort/
 echo "Đã dựng site/: $(du -sh site | cut -f1)"

@@ -2122,7 +2122,7 @@ function drawCta(ctx, p, T, D) {
   const pp = spring(t, 12, 150);
   const pulse = 1 + Math.sin(t * 6) * 0.025;
   ctx.save();
-  ctx.translate(W / 2, H * 0.66);
+  ctx.translate(W / 2, H * (c.y ?? 0.66));
   ctx.scale(pp * pulse, pp * pulse);
   ctx.font = '400 84px Anton, sans-serif';
   ctx.textAlign = 'center';
