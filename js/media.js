@@ -206,7 +206,7 @@ async function videoThumbs(blob, n, height = 96) {
   const v = document.createElement('video');
   v.muted = true;
   v.playsInline = true;
-  v.preload = 'auto';
+  v.preload = blob.size > 300e6 ? 'metadata' : 'auto'; // file rất lớn: không cho trình duyệt nạp đệm cả file trên iPhone
   const url = URL.createObjectURL(blob);
   v.src = url;
   await new Promise((r, j) => {
@@ -630,8 +630,11 @@ export function wav16(pcm) {
   return new Blob([buf], {type: 'audio/wav'});
 }
 
-// Thêm một file vào dự án
-export async function importFile(p, file, kind, onMsg, extra = {}) {
+// Xếp hàng tạo ảnh timeline ở nền: video vào timeline ngay, ảnh hiện dần sau — file 4K dài không bắt khách chờ giải mã đủ ảnh mới thấy video
+let thumbQueue = Promise.resolve();
+
+// Thêm một file vào dự án. onThumbs (nếu có): ảnh timeline tạo ngầm xong thì gọi lại để vẽ lại dải ảnh.
+export async function importFile(p, file, kind, onMsg, extra = {}, onThumbs = null) {
   // ảnh (Pixabay / ảnh khách) làm cảnh phụ: không có thời lượng thật → cho dài tối đa 60 s, cắt bao nhiêu cũng được
   if (/^image\//.test(file.type)) {
     const bm = await createImageBitmap(file);
@@ -656,21 +659,30 @@ export async function importFile(p, file, kind, onMsg, extra = {}) {
   const id = uid('s');
   const fileKey = p.id + '/' + id;
   const _t1 = performance.now();
-  await store.putFile(fileKey, file);
+  try {
+    await store.putFile(fileKey, file);
+  } catch (e) {
+    throw new Error('Không lưu được video vào máy' + (e?.message ? ` (${e.message})` : '') + '. Nếu máy sắp hết dung lượng, hãy dọn bớt ảnh/video cũ hoặc cắt ngắn video rồi thử lại.');
+  }
   if (proxy) console.info(`Nạp file: kiểm ${((_t1 - _t0) / 1000).toFixed(1)} s, lưu ${((performance.now() - _t1) / 1000).toFixed(1)} s`);
   const src = {id, kind, name: (file.name || 'video').replace(/\.[^.]+$/, ''), fileKey, duration: meta.duration, w: meta.w || 0, h: meta.h || 0, thumbs: [], peaks: null, mtime: file.lastModified || 0, ...extra};
   if (proxy) src.proxy = 'pending';
+  p.sources[id] = src; // cho vào dự án ngay — ảnh timeline tạo ngầm phía sau (file 4K dài giải mã đủ ảnh rất lâu)
   const _t = performance.now(); // bản xem nhanh đổi chạy nền (main.js runProxies), file gốc giữ để xuất
   if (!isAudio) {
-    try {
-      const dn = meta?.duration > 240 ? 10 : meta?.duration > 120 ? 12 : 14; // video dài: ít ảnh timeline hơn cho nhẹ máy
-      src.thumbs = proxy ? await mbThumbs(file, kind === 'main' ? dn : 1) : await thumbs(file, kind === 'main' ? dn : 1);
-    } catch (e) {
-      src.thumbs = [];
-    }
-    if (proxy) console.info(`Ảnh timeline (WebCodecs): ${((performance.now() - _t) / 1000).toFixed(1)} s`);
+    const dn = meta?.duration > 240 ? 10 : meta?.duration > 120 ? 12 : 14; // video dài: ít ảnh timeline hơn cho nhẹ máy
+    const job = async () => {
+      try {
+        src.thumbs = proxy ? await mbThumbs(file, kind === 'main' ? dn : 1) : await thumbs(file, kind === 'main' ? dn : 1);
+      } catch (e) {
+        src.thumbs = [];
+      }
+      if (proxy) console.info(`Ảnh timeline (WebCodecs): ${((performance.now() - _t) / 1000).toFixed(1)} s`);
+      onThumbs?.(src);
+    };
+    if (onThumbs) thumbQueue = thumbQueue.then(job, job);
+    else await job();
     if (kind === 'broll') src.fps = await videoFps(file);
   }
-  p.sources[id] = src;
   return src;
 }

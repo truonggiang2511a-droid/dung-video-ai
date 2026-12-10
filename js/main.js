@@ -318,7 +318,12 @@ async function addFiles(kind, files) {
       toast(`Đang nạp “${esc(f.name)}”…`, 120000);
       let src;
       try {
-        src = await importFile(p, f, kind, (m) => toast(esc(m), 120000));
+        src = await importFile(p, f, kind, (m) => toast(esc(m), 120000), {}, () => {
+          if (ed.p === p) {
+            ed.tl?.render(p);
+            queueSave();
+          }
+        });
       } catch (e) {
         // 1 file lỗi không làm hỏng cả lượt: các file khác vẫn được thêm
         bad.push([f.name, e.message]);
