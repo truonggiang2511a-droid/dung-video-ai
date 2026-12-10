@@ -136,7 +136,7 @@ export const PACKS = {
   //  timer đồng hồ nấu · stamp tem đóng dấu (chữ mặc định) · stat vòng % · versus sai/đúng · stars sao đánh giá · place tên địa điểm · date tem ngày
   chuyengia: {
     name: 'Chuyên gia BĐS', desc: 'Khung REC, nhãn kính cạnh vai, số to trên đầu, bảng các bước, nút Đăng ký — môi giới, chuyên gia nói',
-    font: 'anton', style: '3d', keyStyle: '3d', num: '#ffc61a', price: '#ff3b3b', keys: ['#ffc61a', '#2f8cff', '#ff5fb8', '#2ad46a', '#9a6bff'],
+    font: 'anton', style: 'outline', keyStyle: 'highlight', num: '#ffc61a', price: '#ff3b3b', keys: ['#ffc61a', '#2f8cff', '#ff5fb8', '#2ad46a', '#9a6bff'],
     motions: ['pop', 'rise'], subs: {style: 'pop', hl: '#ffffff', color: '#ffffff', font: 'bvp', y: 0.6},
     trans: {base: 'soft', accent: 'push'}, jump: ['zoomin'], sfx: 'lo', look: {filter: 'bright', amt: 0.3, vignette: 0.1},
     gfx: {hook: 'line', rec: true, chip: true, bignum: true, steps: 'explain', social: true, lot: true},
@@ -211,14 +211,6 @@ export const PACKS = {
     gfx: {hook: 'box', progress: true, steps: 'checklist', stat: true},
     edit: {pace: 3.4, cover: 0.3, punch: 1.08}, genres: ['banhang'],
   },
-  flashviral: {
-    name: 'Sale flash viral', desc: 'Chữ 3D tem dán nhiễu lóe — khuyến mãi ngắn, xả hàng, săn deal',
-    font: 'paytoneone400', style: '3d', keyStyle: 'tape', num: '#ffe600', price: '#ff2a2a', keys: ['#ffe600', '#ff5fb8', '#ffffff'],
-    motions: ['stamp', 'glitch', 'zoom'], subs: {style: 'pop', hl: '#ffe600', color: '#ffffff', font: 'kanit800'},
-    trans: {base: 'zoom', accent: 'flash'}, jump: ['flash', 'glitch', 'shake'], sfx: 'hi', look: {filter: 'vivid', amt: 0.65},
-    gfx: {hook: 'burst', sparkle: true, confetti: true, stars: true, stamp: 'GIẢM SỐC'},
-    edit: {pace: 2.0, cover: 0.65, punch: 1.18}, genres: ['banhang'],
-  },
   boutique: {
     name: 'Boutique sang', desc: 'Chữ chuyển sắc vàng, nền trầm — hàng hiệu, mỹ phẩm, dịch vụ cao cấp',
     font: 'yesevaone400', style: 'gradient', keyStyle: 'shadow', num: '#f3d27a', price: '#f3d27a', keys: ['#f3d27a', '#ffffff', '#ffb8d1'],
@@ -290,14 +282,6 @@ export const PACKS = {
     trans: {base: 'fade', accent: 'push'}, jump: ['zoomin'], sfx: 'min', look: {filter: 'none', amt: 0, vignette: 0.05},
     gfx: {hook: 'line', progress: true, steps: 'chapter', stat: true},
     edit: {pace: 3.8, cover: 0.3, punch: 1.05}, genres: ['chung'],
-  },
-  creatorbold: {
-    name: 'Creator nổi bật', desc: 'Chữ viền đôi đóng dấu lật chữ — video khoe cá tính, review nhanh, giải trí',
-    font: 'sigmar400', style: 'stroke2', keyStyle: '3d', num: '#ffc61a', price: '#ff5fb8', keys: ['#ffc61a', '#5fd3ff', '#ff5fb8'],
-    motions: ['pop', 'stamp', 'flip'], subs: {style: 'karaoke', hl: '#ffc61a', color: '#ffffff', font: 'sigmar400'},
-    trans: {base: 'whip', accent: 'zoom'}, jump: ['whip', 'shake', 'flash'], sfx: 'hi', look: {filter: 'vivid', amt: 0.55, vignette: 0.2, grain: 0.08},
-    gfx: {hook: 'burst', progress: true, sparkle: true, follow: true, confetti: true, social: true},
-    edit: {pace: 2.6, cover: 0.55, punch: 1.14}, genres: ['chung'],
   },
 };
 for (const [k, v] of Object.entries(PACKS)) v.key = k;
