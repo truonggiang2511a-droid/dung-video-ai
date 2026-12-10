@@ -666,6 +666,8 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;margin:0 1px;border:1px so
 .var-it canvas{width:40px;height:auto;border-radius:6px;background:#22262c}
 .var-it span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .var-x{flex-shrink:0;width:30px;height:30px;border-radius:15px;border:0;background:transparent;color:var(--mu);display:flex;align-items:center;justify-content:center;margin-left:auto}
+.var-rebuild{flex-shrink:0;padding:9px 14px;border-radius:99px;border:0;background:var(--acc);color:#1a1a1a;font:700 12.5px/1.2 inherit;cursor:pointer;white-space:nowrap}
+.var-rebuild:active{transform:scale(.97)}
 @media (min-width:900px){.vars{display:flex!important}.vars[hidden]{display:none!important}.var-it canvas{width:36px}}
 
 /* ================= BỐ CỤC KÉO GIÃN (2/11 15:40) — vạch chia + Cài đặt giao diện (js/uiprefs.js) ================= */

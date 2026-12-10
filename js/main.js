@@ -1689,7 +1689,7 @@ function renderVars() {
   if (p?.aiDone && !p.varsSeen) {
     const all = packsFor(p.genre);
     const cur = all.find((x) => x.key === p.pack) || PACKS[p.pack];
-    list = [cur, ...all.filter((x) => x.key !== p.pack)].filter(Boolean).slice(0, 3);
+    list = [cur, ...all.filter((x) => x.key !== p.pack)].filter(Boolean);
   }
   if (list.length < 2 || ed.busy) {
     box.hidden = true;
@@ -1698,7 +1698,7 @@ function renderVars() {
   box.hidden = false;
   const w = 54;
   const hh = Math.round((w * H) / W);
-  box.innerHTML = `<span class="vars-t"><b>Thử phong cách</b><small>bấm để đổi ngay</small></span>${list.map((x, i) => `<button class="var-it${p.pack === x.key ? ' on' : ''}" data-pack="${x.key}"><canvas width="${w * 2}" height="${hh * 2}" data-varc="${x.key}"></canvas><span>${String.fromCharCode(65 + i)} · ${esc(x.name)}</span></button>`).join('')}<button class="var-x" data-pack="close" aria-label="Ẩn phương án">${icon('M6 6l12 12M18 6L6 18', 16)}</button>`;
+  box.innerHTML = `<span class="vars-t"><b>Thử phong cách khác</b><small>bấm mẫu để đổi ngay · muốn dựng lại từ đầu theo mẫu thì bấm nút bên phải</small></span>${list.map((x, i) => `<button class="var-it${p.pack === x.key ? ' on' : ''}" data-pack="${x.key}"><canvas width="${w * 2}" height="${hh * 2}" data-varc="${x.key}"></canvas><span>${String.fromCharCode(65 + i)} · ${esc(x.name)}</span></button>`).join('')}<button class="var-rebuild" data-vars-rebuild>AI dựng lại theo mẫu này</button><button class="var-x" data-pack="close" aria-label="Ẩn phương án">${icon('M6 6l12 12M18 6L6 18', 16)}</button>`;
   const D = duration(p);
   const card = (p.stickers || []).find((s) => s.kind === 'gfx' && ['price', 'slash', 'specs', 'pin', 'hook'].includes(s.key));
   const T = card ? Math.min(D - 0.1, card.start + Math.min(card.dur - 0.2, card.key === 'price' ? (card.land || 1.2) + 0.6 : 1.8)) : Math.min(D * 0.3, 4);
@@ -2269,6 +2269,11 @@ async function boot() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('[data-act]');
     if (a) act(a.dataset.act, a);
+    const rb = e.target.closest('#vars [data-vars-rebuild]');
+    if (rb) {
+      ed.p.packBy = 'user'; // giữ mẫu khách đang chọn, dựng lại toàn bộ theo mẫu đó
+      return runAuto();
+    }
     const vp = e.target.closest('#vars [data-pack]');
     if (vp) return pickPack(vp.dataset.pack);
     const hg = e.target.closest('[data-hgenre]');

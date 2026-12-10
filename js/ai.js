@@ -1468,6 +1468,60 @@ async function startScan(ed) {
 }
 
 // ---------- AI dựng từ A–Z ----------
+// Chọn phong cách theo NỘI DUNG video khi không có Claude/rớt mạng: chấm pack hợp thể loại theo từ khóa trong lời + nhãn cảnh AI nhìn.
+// Không có tín hiệu nào → null (để rotatePack xoay vòng như cũ). Từ khóa viết không dấu, so theo từ nguyên vẹn.
+const PACK_HINTS = {
+  sangtrong: ['biet thu', 'cao cap', 'sang trong', 'penthouse', 'can ho cao cap', 'du an cao cap', 'villa'],
+  luxevilla: ['hoang gia', 'luxury', 'resort', 'villa', 'biet thu ven song'],
+  viralhouse: ['chot nhanh', 'nha pho', 'ban gap', 'phai ban', 'gia tot', 'nha dep gia', 'chot nha'],
+  heritage: ['nha cu', 'tho cu', 'co dien', 'dat vuon', 'nha vuon', 'xua nay'],
+  chuyengia: ['chuyen gia', 'moi gioi', 'tu van', 'phap ly', 'so hong'],
+  tintuc: ['thi truong', 'tin tuc', 'cap nhat', 'chinh sach', 'quy hoach', 'gia dat'],
+  salesoc: ['sale', 'giam gia', 'xa hang', 'san deal', 'khuyen mai', 'uu dai lon', 'flash sale', 'sieu re'],
+  livestream: ['live', 'truc tiep', 'chot don', 'dat hang ngay', 'gio hang', 'len don'],
+  nangdong: ['review', 'trai nghiem', 'danh gia', 'thu xem', 'test thu'],
+  boutique: ['hang hieu', 'my pham', 'nuoc hoa', 'trang suc', 'dich vu cao cap'],
+  caocap: ['cao cap', 'hang hieu', 'sang trong', 'thu muc'],
+  dethuong: ['dang yeu', 'cute', 'meo con', 'cho be', 'em be', 'de thuong'],
+  amap: ['am cung', 'gia dinh', 'me nau', 'que huong', 'bep nha', 'nha minh'],
+  duongpho: ['an vat', 'via he', 'quan ven duong', 'duong pho', 'quan nhau'],
+  bepnha: ['cong thuc', 'nau an', 'lam mon', 'cac buoc nau', 'nguyen lieu', 'cach nau'],
+  naturalkitchen: ['an sach', 'healthy', 'lanh manh', 'rau sach', 'it dau mo', 'an kieng'],
+  streetviral: ['an vat', 'via he', 'ngon bat bai', 'hot trend', 'quan dong', 'sieu ngon'],
+  bistrosang: ['nha hang', 'fine dining', 'concept', 'mon cao cap', 'bistro', 'sang trong'],
+  datazoom: ['so lieu', 'thong ke', 'phan tram', 'ty le', 'doanh thu', 'tang truong', 'chi so', 'dau tu'],
+  notebook: ['ghi nho', 'bai hoc', 'ghi chu', 'meo hoc', 'tong ket', 'nho ky'],
+  bangtrang: ['buoc', 'thu nhat', 'giai thich', 'vi du', 'cach lam', 'huong dan'],
+  kienthuc: ['kien thuc', 'hoc tap', 'bai giang', 'chuong trinh hoc'],
+  congnghe: ['cong nghe', 'phan mem', 'ung dung', 'may tinh', 'tri tue nhan tao'],
+  wanderfilm: ['du lich', 'chuyen di', 'kham pha', 'check in', 'di dau', 'phuot'],
+  nhatky: ['nhat ky', 'ky niem', 'hanh trinh', 'doi thuong', 'cuoc song'],
+  trendvlog: ['trend', 'bat trend', 'hot tren', 'viral', 'xu huong'],
+  phim: ['dien anh', 'tac pham', 'review phim', 'phim hay'],
+  neon: ['den neon', 'quan bar', 'am nhac', 'buoi dem', 'den led'],
+  manhme: ['thach thuc', 'chinh phuc', 'vuot qua', 'manh me', 'quyet tam'],
+  toigian: ['toi gian', 'don gian', 'tu van', 'chia se'],
+  minimalpro: ['toi gian', 'gon gang', 'nguyen tac', 'chuan muc'],
+};
+export function pickPackLocal(p) {
+  const text = plain([...timelineWords(p).map((w) => w.w), ...(p.sceneNotes || []).map((x) => `${x.nhan || ''} ${x.chu_de || ''}`)].join(' '));
+  if (!text.trim()) return null;
+  const hay = ' ' + text + ' ';
+  let best = null;
+  let bs = 0;
+  for (const pk of packsFor(p.genre || 'chung')) {
+    const words = PACK_HINTS[pk.key];
+    if (!words) continue;
+    let s = 0;
+    for (const w of words) if (hay.includes(' ' + w + ' ')) s++;
+    if (s > bs) {
+      bs = s;
+      best = pk.key;
+    }
+  }
+  return bs > 0 ? best : null;
+}
+
 export async function autoEdit(ed, log) {
   const {p} = ed;
   const src = p.sources[p.main.src];
@@ -1618,6 +1672,27 @@ export async function autoEdit(ed, log) {
     }
     ed.cur.say('');
   }
+  // AI HIỂU VIDEO TRƯỚC KHI DỰNG: nhìn khung hình video chính → chủ đề từng đoạn (nuôi chọn phong cách + thẻ chương dự phòng)
+  let chaptersAuto = extraAi.chapters || null;
+  try {
+    const hs2 = await aiHealth();
+    if (hs2.vision) {
+      const notes = await Promise.race([understandMain(p, ed.getBlob), new Promise((res) => setTimeout(() => res([]), 25000))]);
+      if (notes.length) {
+        p.sceneNotes = notes;
+        log('ke', 'run', `AI nhìn video: ${notes.map((x) => x.nhan).filter(Boolean).slice(0, 4).join(' · ')}`);
+        if ((!chaptersAuto || !chaptersAuto.length) && duration(p) >= 40) {
+          const seen = [];
+          for (const x of notes) {
+            const title = String(x.nhan || '').toUpperCase().slice(0, 18);
+            if (!title || seen.some((c) => c.title === title || Math.abs(c.start - x.t) < 12)) continue;
+            seen.push({start: x.t, title});
+          }
+          if (seen.length >= 2) chaptersAuto = seen;
+        }
+      }
+    }
+  } catch (e) {}
   // SKILL (công thức dựng) chỉ dùng khi khách gọi trong ô chat (@ hoặc nút Skill ▾) — Giang chốt 2/11 11:52.
   // Không gọi skill: AI dựng theo PHONG CÁCH (khách chọn thì giữ; không thì AI chọn theo nội dung, không có AI thì xoay vòng);
   // đồ hoạ ngành (bảng giá, thẻ thông số…) vẫn tự ra theo lời nói của thể loại đó.
@@ -1632,8 +1707,10 @@ export async function autoEdit(ed, log) {
     p.recipe = null;
     p.recipeBy = null;
     if (p.packBy !== 'user' || !PACKS[p.pack]) {
-      p.pack = extraAi.pack || rotatePack(p.genre || 'chung');
+      const local = extraAi.pack ? null : pickPackLocal(p);
+      p.pack = extraAi.pack || local || rotatePack(p.genre || 'chung');
       p.packBy = 'ai';
+      if (local) log('ke', 'run', `Đọc lời + cảnh video: hợp phong cách “${PACKS[p.pack].name}”`);
     }
     log('ke', 'run', `Phong cách “${PACKS[p.pack]?.name || ''}”`);
   }
@@ -1685,27 +1762,6 @@ export async function autoEdit(ed, log) {
       s.fps = 0;
     }
   }
-  // AI HIỂU VIDEO: nhìn vài khung hình video chính → chủ đề từng đoạn; thiếu thẻ chương thì lấy từ đây
-  let chaptersAuto = extraAi.chapters || null;
-  try {
-    const hs2 = await aiHealth();
-    if (hs2.vision) {
-      const notes = await Promise.race([understandMain(p, ed.getBlob), new Promise((res) => setTimeout(() => res([]), 25000))]);
-      if (notes.length) {
-        p.sceneNotes = notes;
-        log('ke', 'run', `AI nhìn video: ${notes.map((x) => x.nhan).filter(Boolean).slice(0, 4).join(' · ')}`);
-        if ((!chaptersAuto || !chaptersAuto.length) && duration(p) >= 40) {
-          const seen = [];
-          for (const x of notes) {
-            const title = String(x.nhan || '').toUpperCase().slice(0, 18);
-            if (!title || seen.some((c) => c.title === title || Math.abs(c.start - x.t) < 12)) continue;
-            seen.push({start: x.t, title});
-          }
-          if (seen.length >= 2) chaptersAuto = seen;
-        }
-      }
-    }
-  } catch (e) {}
   const ops = localPlan(p, {keys, hook: extraAi.hook || '', pics: extraAi.pics, sfx: extraAi.sfx, place: extraAi.place || '', animBy, steps: extraAi.steps || null, versus: extraAi.versus || null, chapters: chaptersAuto});
   // AI TỰ KIỂM (chạy ngầm, không tốn tiền): dựng thử từng chữ → tràn khung / chồng thẻ / chìm nền / hình đè → tự đổi
   let fixes = [];
