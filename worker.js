@@ -26,12 +26,13 @@ export default {
     const url = new URL(req.url);
     const open = env.AI_OPEN === 'on';
     const stt = env.STT_OFF !== 'on' && !!env.AI;
-    const vision = env.VISION_OFF !== 'on' && !!env.AI;
+    const gemini = env.GEMINI_OFF !== 'on' && !!env.GEMINI_API_KEY; // khóa Gemini miễn phí của chủ app: cửa chính nhìn cảnh/video, hết hạn mức/lỗi → AI Cloudflare
+    const vision = env.VISION_OFF !== 'on' && (!!env.AI || gemini);
     const claude = open && !!env.ANTHROPIC_API_KEY;
     const cf = env.AI_OFF !== 'on' && !!env.AI; // AI miễn phí của Cloudflare: dùng khi chưa bật Claude, hoặc Claude lỗi / hết hạn mức
     const stock = env.STOCK_OFF !== 'on' && !!(env.PIXABAY_KEY || env.PIXABAY_VIDEO_KEY);
     try {
-      if (url.pathname === '/api/health') return json({ai: claude || cf, provider: claude ? 'claude' : cf ? 'cf' : null, stt, vision, stock, byok: env.BYOK_OFF !== 'on'});
+      if (url.pathname === '/api/health') return json({ai: claude || cf, provider: claude ? 'claude' : cf ? 'cf' : null, stt, vision, gemini, stock, byok: env.BYOK_OFF !== 'on'});
       if (url.pathname === '/api/stock') {
         if (!stock) return json({error: 'Kho Pixabay chưa bật (thiếu PIXABAY_KEY)'}, 503);
         if (env.STT_LIMIT) {
@@ -231,6 +232,19 @@ async function byokVision(bk, img, prompt) {
   return parseJsonObj(j.choices?.[0]?.message?.content || '');
 }
 
+// Gemini của chủ app (miễn phí AI Studio) qua cổng tương thích OpenAI: cửa chính cho nhìn cảnh/video.
+// Đổi model bằng biến GEMINI_MODEL; tắt khẩn cấp GEMINI_OFF = "on". Lỗi/hết hạn mức → see() tự rơi xuống Cloudflare.
+async function geminiVision(env, img, prompt) {
+  const r = await fetchT('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+    method: 'POST',
+    headers: {authorization: 'Bearer ' + env.GEMINI_API_KEY, 'content-type': 'application/json'},
+    body: JSON.stringify({model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite', max_tokens: 300, messages: [{role: 'user', content: [{type: 'text', text: prompt}, {type: 'image_url', image_url: {url: img}}]}]}),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(byokErr(r.status, j.error?.message));
+  return parseJsonObj(j.choices?.[0]?.message?.content || '');
+}
+
 async function see(body, env, bk) {
   const items = (Array.isArray(body.items) ? body.items : []).slice(0, 8);
   const genre = String(body.genre || '').slice(0, 160);
@@ -250,13 +264,22 @@ Trả JSON: {"nhan": "tên cảnh 1–4 chữ tiếng Việt có dấu, cụ th�
         if (bk) {
           o = await byokVision(bk, img, prompt);
         } else {
-          const r = await env.AI.run(VISION_MODEL, {
-          messages: [{role: 'user', content: [{type: 'text', text: prompt}, {type: 'image_url', image_url: {url: img}}]}],
-          response_format: {type: 'json_schema', json_schema: VISION_SCHEMA},
-          max_tokens: 160,
-          temperature: 0.2,
-        });
-          o = r.response;
+          if (env.GEMINI_API_KEY && env.GEMINI_OFF !== 'on') {
+            try {
+              o = await geminiVision(env, img, prompt);
+            } catch (e) {
+              o = null; // hết hạn mức/lỗi Gemini → rơi xuống AI Cloudflare bên dưới
+            }
+          }
+          if (!o) {
+            const r = await env.AI.run(VISION_MODEL, {
+              messages: [{role: 'user', content: [{type: 'text', text: prompt}, {type: 'image_url', image_url: {url: img}}]}],
+              response_format: {type: 'json_schema', json_schema: VISION_SCHEMA},
+              max_tokens: 160,
+              temperature: 0.2,
+            });
+            o = r.response;
+          }
         }
         if (typeof o === 'string') {
           const m = o.match(/\{[\s\S]*\}/);
