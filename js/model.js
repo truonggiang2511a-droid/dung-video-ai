@@ -52,6 +52,9 @@ export function find(p, id) {
 
 const MIN_SEG = 0.08;
 
+// nhận cả true/1/'1' cho công tắc "luồn sau người"
+const truthy = (v) => v === true || v === 1 || v === '1';
+
 // Bỏ đoạn [a,b] (giây nguồn) khỏi video chính
 function cutRange(p, a, b) {
   const out = [];
@@ -117,11 +120,15 @@ export function applyOp(p, o) {
       break;
     }
     case 'add':
+      if (o.item && typeof o.item === 'object' && 'behind' in o.item) o.item.behind = truthy(o.item.behind);
       p[o.list].push(o.item);
       break;
     case 'update': {
       const f = find(p, o.id);
-      if (f) Object.assign(f.item, o.set);
+      if (f) {
+        if ('behind' in o.set) o.set = {...o.set, behind: truthy(o.set.behind)};
+        Object.assign(f.item, o.set);
+      }
       break;
     }
     case 'remove': {

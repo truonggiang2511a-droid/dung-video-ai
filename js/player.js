@@ -4,7 +4,7 @@
 //  - HÌNH chạy theo tiếng: 2 thẻ <video> cho video chính, thẻ rảnh luôn tua sẵn tới đầu đoạn kế tiếp → tới chỗ cắt chỉ việc đổi thẻ
 //  - Video chưa kịp ra hình thì GIỮ khung cuối (không bao giờ vẽ khung xám), cảnh phụ được tua sẵn trước 2 giây
 //  - Chưa giải mã xong tiếng / máy không cho Web Audio → dùng tiếng của thẻ video, đồng hồ dừng chờ khi video đang tua (không nhảy cóc lời)
-import {W, H, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime, brollRate} from './render.js';
+import {W, H, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime, brollRate, hasBehindAt} from './render.js';
 import {sfxBuffer} from './sfx.js';
 import {onStickerLoad} from './library.js';
 import {ensureProjectFonts} from './fonts.js';
@@ -805,7 +805,7 @@ export class Player {
       this.dirty = true;
       return;
     }
-    this.boxes = drawFrame(g, this.p, this.T, fr);
+    this.boxes = drawFrame(g, this.p, this.T, fr, this._matteOpt(fr));
     if (this.highlight) {
       const b = this.boxes.find((x) => x.id === this.highlight);
       if (b) {
@@ -818,6 +818,35 @@ export class Player {
         g.restore();
       }
     }
+  }
+
+  // chữ "luồn sau người" lúc xem nhanh: tách nền CHẠY NGẦM (không chặn phát), khung cũ giữ tới khi có khung mới.
+  // Công tắc p.mattePreview = false (máy yếu) → bỏ hẳn.
+  _matteOpt(fr) {
+    if (this.p.mattePreview === false) return undefined;
+    if (!hasBehindAt(this.p, this.T) || !fr?.main) return undefined;
+    const at = srcAt(this.p, this.T);
+    const key = at ? at.t.toFixed(1) : this.T.toFixed(1);
+    this._matteCache ||= new Map();
+    if (this._matteCache.has(key)) return {matte: this._matteCache.get(key)};
+    if (!this._matteBusy) {
+      this._matteBusy = true;
+      const img = fr.main.img;
+      import('./matte.js')
+        .then((m) => m.segmentPerson(img))
+        .then((c) => {
+          if (c) {
+            this._matteCache.set(key, c);
+            if (this._matteCache.size > 12) this._matteCache.delete(this._matteCache.keys().next().value);
+          }
+          this._matteBusy = false;
+          this.dirty = true;
+        })
+        .catch(() => {
+          this._matteBusy = false;
+        });
+    }
+    return {mattePending: true};
   }
 
   _message(a, b) {

@@ -1,6 +1,6 @@
 // Xuất MP4 ngay trên máy khách: vẽ từng khung bằng render.js → mã hoá WebCodecs → ghép MP4 bằng Mediabunny + AAC WebAssembly.
 // Máy không có bộ mã hoá video (iPhone quá cũ) → quay thời gian thực bằng MediaRecorder.
-import {W, H, FPS, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime} from './render.js';
+import {W, H, FPS, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime, hasBehindAt} from './render.js';
 import {sfxBuffer} from './sfx.js';
 import {preloadStickers} from './library.js';
 import {ensureProjectFonts} from './fonts.js';
@@ -106,6 +106,15 @@ export async function exportVideo(p, getBlob, {res = 1080, onProgress, signal} =
   }
   await out.start();
 
+  // chữ "luồn sau người": chỉ nạp bộ tách nền khi dự án thật sự bật behind (tiết kiệm, không tải thừa)
+  let segmentPerson = null;
+  if ((p.texts || []).some((x) => x.behind) || (p.stickers || []).some((x) => x.kind === 'gfx' && x.key === 'bignum' && x.behind)) {
+    try {
+      ({segmentPerson} = await import('./matte.js'));
+    } catch {}
+  }
+  let matteCache = null;
+
   for (let i = 0; i < N; i++) {
     if (signal?.aborted) {
       await out.cancel();
@@ -122,6 +131,18 @@ export async function exportVideo(p, getBlob, {res = 1080, onProgress, signal} =
       const f = wc ? {img: wc.canvas, w: meta[key].w, h: meta[key].h} : null;
       if (key === 'main') fr.main = f;
       else fr.broll[id] = f;
+    }
+    // tách người cho khung này nếu cần (đệm theo giây nguồn — zoom/xoay vẫn khớp vì mask phủ cùng cách)
+    if (segmentPerson && fr.main && hasBehindAt(p, i / FPS)) {
+      const at = srcAt(p, i / FPS);
+      const mk = at ? at.t.toFixed(2) : String(i);
+      matteCache ||= new Map();
+      if (!matteCache.has(mk)) {
+        matteCache.set(mk, await segmentPerson(fr.main.img));
+        if (matteCache.size > 90) matteCache.clear();
+      }
+      const mt = matteCache.get(mk);
+      if (mt) fr.matte = mt;
     }
     ctx.setTransform(w / W, 0, 0, h / H, 0, 0);
     drawFrame(ctx, p, i / FPS, fr);
