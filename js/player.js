@@ -828,7 +828,10 @@ export class Player {
     const at = srcAt(this.p, this.T);
     const key = at ? at.t.toFixed(1) : this.T.toFixed(1);
     this._matteCache ||= new Map();
-    if (this._matteCache.has(key)) return {matte: this._matteCache.get(key)};
+    if (this._matteCache.has(key)) {
+      fr.matte = this._matteCache.get(key); // mask phải nằm trong frames (đối số 4) — drawFrame đọc frames.matte
+      return undefined;
+    }
     if (!this._matteBusy) {
       this._matteBusy = true;
       const img = fr.main.img;
