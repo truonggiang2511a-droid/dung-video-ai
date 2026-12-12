@@ -27,11 +27,11 @@ export const GRADE_LABELS = {
 const TEAL = '#1f8a9a';
 const ORANGE = '#ff9a4a';
 
-// ~12 look chuyên nghiệp — g = thể loại hợp (AI + bảng chọn ưu tiên theo thể loại đang dựng)
+// ~12 look chuyên nghiệp — g = thể loại hợp (AI + bảng chọn ưu tiên theo thể loại đang dựng); amt = độ mạnh mặc định khi chọn (không ghi = 0,6)
 export const LOOKS = [
   {key: 'tunhien', name: 'Tự nhiên sạch', desc: 'Chỉ làm sạch: tương phản nhẹ, màu tươi vừa', g: ['chung', 'kienthuc', 'banhang', 'bds'], set: {contrast: 0.12, vib: 0.18, highlights: -0.12}},
   {key: 'bdssang', name: 'BĐS sáng trong', desc: 'Nhà sáng, thoáng, trắng sạch, cửa sổ không cháy', g: ['bds'], set: {exposure: 0.18, shadows: 0.32, highlights: -0.35, temp: -0.04, vib: 0.22, contrast: 0.06}},
-  {key: 'nhaam', name: 'Nhà ấm cúng', desc: 'Ánh vàng ấm, mềm, cảm giác như về nhà', g: ['bds', 'vlog'], set: {temp: 0.26, tint: 0.03, shadows: 0.16, highlights: -0.18, vib: 0.1, fade: 0.06}},
+  {key: 'nhaam', name: 'Nhà ấm cúng', desc: 'Ánh vàng ấm, mềm, cảm giác như về nhà', g: ['bds', 'vlog'], set: {temp: 0.2, tint: 0.03, shadows: 0.16, highlights: -0.18, vib: 0.1, fade: 0.06}},
   {key: 'ngonmat', name: 'Ẩm thực ngon mắt', desc: 'Ấm, rực, món ăn bóng bẩy', g: ['amthuc'], set: {temp: 0.16, sat: 0.12, vib: 0.32, contrast: 0.16, highlights: -0.12, shadows: 0.05}},
   {key: 'sanpham', name: 'Sản phẩm trung thực', desc: 'Màu đúng như hàng thật, nét, sạch', g: ['banhang'], set: {contrast: 0.14, vib: 0.1, highlights: -0.16, shadows: 0.08}},
   {key: 'tealorange', name: 'Điện ảnh xanh–cam', desc: 'Vùng tối xanh ngọc, da cam ấm — kiểu phim Hollywood', g: ['vlog', 'chung', 'bds'], set: {contrast: 0.22, highlights: -0.22, shadows: -0.04, sat: -0.06, vib: 0.1}, split: {s: TEAL, sa: 0.34, h: ORANGE, ha: 0.28}},
@@ -40,7 +40,7 @@ export const LOOKS = [
   {key: 'tuoi', name: 'Vlog tươi', desc: 'Sáng, rực, năng lượng', g: ['vlog', 'chung'], set: {exposure: 0.08, vib: 0.42, temp: 0.06, contrast: 0.12}},
   {key: 'sangtrong', name: 'Sang trọng trầm', desc: 'Tối sâu, tương phản cao, màu tiết chế', g: ['bds', 'banhang'], set: {exposure: -0.06, contrast: 0.3, highlights: -0.18, shadows: -0.1, sat: -0.18, temp: 0.05}, split: {s: '#24304a', sa: 0.2, h: '#ffd9a0', ha: 0.12}},
   {key: 'tram', name: 'Trầm cảm xúc', desc: 'Lạnh, tối, ít màu', g: ['vlog', 'kienthuc'], set: {exposure: -0.12, contrast: 0.22, sat: -0.32, fade: 0.1}, split: {s: '#2a4a7a', sa: 0.26, h: '#e8e0d0', ha: 0.06}},
-  {key: 'dentrang', name: 'Đen trắng sâu', desc: 'Đen trắng tương phản cao', g: ['vlog', 'kienthuc', 'chung'], set: {sat: -1, contrast: 0.32, highlights: -0.1}},
+  {key: 'dentrang', name: 'Đen trắng sâu', desc: 'Đen trắng tương phản cao', g: ['vlog', 'kienthuc', 'chung'], amt: 1, set: {sat: -1, contrast: 0.32, highlights: -0.1}},
 ];
 export const LOOK_MAP = Object.fromEntries(LOOKS.map((l) => [l.key, l]));
 
@@ -78,31 +78,44 @@ export const gradeBypassed = () => bypass;
 
 // ---------- WebGL ----------
 const VS = `attribute vec2 a;varying vec2 v;void main(){v=vec2(a.x*.5+.5,.5-a.y*.5);gl_Position=vec4(a,0.,1.);}`;
-const FS = `precision mediump float;
+// Shader (kiểm 9/12): highp nếu máy có (iOS mediump = fp16 → vùng tối dải màu), smoothstep luôn edge0 < edge1 (ngược lại GLSL không định nghĩa),
+// cân trắng giữ độ sáng, vai sáng (highlight rolloff) chỉ bật khi tăng sáng / kéo vùng sáng, vùng tối/sáng giữ nguyên điểm đen–trắng,
+// tương phản đường cong S (không cắt cụt 2 đầu), độ rực + tách tông né màu da.
+const FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
 varying vec2 v;uniform sampler2D t;
 uniform float uExp,uCon,uHi,uSh,uTemp,uTint,uSat,uVib,uFade;
 uniform vec3 uSC,uHC;uniform float uSA,uHA;
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 void main(){
   vec3 c=texture2D(t,v).rgb;
-  vec3 L=pow(c,vec3(2.2));
-  L*=exp2(uExp*1.2);
-  L*=vec3(1.+uTemp*.22,1.-uTint*.14,1.-uTemp*.22);
-  vec3 sh=max(L-.82,0.);L=min(L,.82)+.18*(1.-exp(-sh/.18));
+  vec3 L=pow(max(c,0.),vec3(2.2));
+  vec3 wb=vec3(exp2(uTemp*.6),exp2(-uTint*.4),exp2(-uTemp*.6));
+  wb/=lum(wb);
+  L*=wb*exp2(uExp*1.2);
+  float rw=clamp(max(uExp,0.)*3.+max(-uHi,0.)*2.,0.,1.);
+  vec3 ov=max(L-.75,0.);
+  L=mix(L,min(L,.75)+.25*(1.-exp(-ov/.25)),rw);
   c=pow(max(L,0.),vec3(1./2.2));
   float l=lum(c);
-  float sw=1.-smoothstep(0.,.55,l);float hw=smoothstep(.45,1.,l);
-  float l2=l+uSh*.32*sw*(1.-l)+uHi*.32*hw*l;
-  c*=l2/max(l,.001);
-  c=mix(vec3(.5),c,1.+uCon*.55);
+  float l2=l+uSh*.5*l*(1.-l)*(1.-l)+uHi*.5*l*l*(1.-l);
+  c*=l2/max(l,.0001);
   c=clamp(c,0.,1.);
+  float k=clamp(uCon,-1.,1.)*.85;
+  c=c+k*(c-.5)*(1.-abs(2.*c-1.));
   l=lum(c);
   float mx=max(c.r,max(c.g,c.b));float mn=min(c.r,min(c.g,c.b));float s=mx-mn;
-  float skin=smoothstep(.06,.0,abs((c.r-c.g)/max(s,.001)-.55)*.12)*step(c.b,c.g)*step(c.g,c.r);
-  float vb=uVib*(1.-s)*(1.-skin*.6);
-  c=mix(vec3(l),c,max(0.,1.+uSat+vb));
-  c+= (uSC-.5)*uSA*.55*sw + (uHC-.5)*uHA*.55*hw;
-  c=c*(1.-uFade*.14)+uFade*.09;
+  float hue=(c.g-c.b)/max(s,.0001);
+  float skin=step(c.b,c.g)*step(c.g,c.r)*(1.-smoothstep(.12,.3,abs(hue-.42)))*smoothstep(.04,.12,s)*(1.-smoothstep(.55,.8,s/max(mx,.0001)));
+  float vb=uVib*(1.-s)*(1.-skin*.7);
+  float sa=1.+uSat*(1.-skin*.35*step(0.,uSat))+vb;
+  c=mix(vec3(l),c,max(0.,sa));
+  float sw=1.-smoothstep(0.,.6,l);float hw=smoothstep(.4,1.,l);
+  c+=((uSC-lum(uSC))*uSA*sw+(uHC-lum(uHC))*uHA*hw)*.6*(1.-skin*.5);
+  c=c*(1.-uFade*.12)+uFade*.08;
   gl_FragColor=vec4(clamp(c,0.,1.),1.);
 }`;
 let gl = null;
@@ -114,7 +127,6 @@ let glFail = false;
 function initGl() {
   if (gl || glFail) return !!gl;
   try {
-    glCv = typeof OffscreenCanvas !== 'undefined' && !globalThis.DV_GRADE_DOM ? null : null;
     glCv = document.createElement('canvas');
     gl = glCv.getContext('webgl', {premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false, alpha: false}) || glCv.getContext('experimental-webgl');
     if (!gl || globalThis.DV_NO_WEBGL) throw new Error('no webgl');
@@ -154,6 +166,21 @@ function initGl() {
   }
 }
 export const hasWebGl = () => initGl();
+// WebGL chạy bằng CPU (Chrome chặn card đồ hoạ → SwiftShader, máy ảo llvmpipe): đo 9/12 ~100 ms/khung 1080×1920 → xem nhanh giật.
+// Khi đó XEM NHANH dùng bộ lọc canvas (nhanh, gần đúng), XUẤT vẫn dùng WebGL (đúng màu, không cần thời gian thực). DV_FORCE_GL = kiểm thử.
+let soft = null;
+export function softGl() {
+  if (soft !== null) return soft;
+  if (!initGl()) return (soft = false);
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const r = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    soft = /swiftshader|llvmpipe|softpipe|software|microsoft basic render/i.test(r) && !globalThis.DV_FORCE_GL;
+  } catch (e) {
+    soft = false;
+  }
+  return soft;
+}
 const hex3 = (h) => {
   const m = String(h || '#808080').replace('#', '');
   const n = parseInt(m.length === 3 ? m.replace(/(.)/g, '$1$1') : m, 16) || 0x808080;
@@ -175,10 +202,10 @@ export function mixFix(a, b, k) {
 }
 
 // áp chỉnh màu lên cả canvas hiện tại (gọi trong drawFrame sau video + cảnh phụ, trước chữ)
-export function applyGrade(ctx, gp) {
+export function applyGrade(ctx, gp, exporting = false) {
   const cv = ctx.canvas;
   if (!cv?.width) return;
-  if (!initGl()) return fallback(ctx, gp);
+  if (!initGl() || (!exporting && softGl())) return fallback(ctx, gp);
   try {
     if (glCv.width !== cv.width || glCv.height !== cv.height) {
       glCv.width = cv.width;
@@ -233,8 +260,15 @@ function fallback(ctx, gp) {
   else f('soft-light', '#3c8cff', -gp.temp * 0.7);
   if (gp.tint > 0) f('soft-light', '#ff4fc8', gp.tint * 0.4);
   else f('soft-light', '#3cff7a', -gp.tint * 0.4);
-  if (gp.contrast > 0) f('soft-light', '#808080', 0); // giữ chỗ
-  if (gp.contrast > 0) f('overlay', '#7f7f7f', gp.contrast * 0.25);
+  // tương phản: trộn ảnh với CHÍNH NÓ kiểu overlay (overlay với xám giữa không làm gì)
+  if (gp.contrast > 0.01) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = Math.min(0.6, gp.contrast * 0.6);
+    ctx.drawImage(ctx.canvas, 0, 0);
+    ctx.restore();
+  } else if (gp.contrast < -0.01) f('source-over', '#808080', -gp.contrast * 0.25);
   const s = gp.sat + gp.vib * 0.5;
   if (s < 0) f('saturation', '#808080', -s);
   else f('saturation', '#ff0000', s * 0.3);
@@ -297,21 +331,23 @@ export function mergeStats(list) {
 export function fixFromStats(st, keep = 0.3) {
   if (!st) return null;
   const fix = {exposure: 0, temp: 0, tint: 0, contrast: 0};
-  // phơi sáng: đưa trung vị độ sáng về ~0,46 (ảnh hiển thị)
-  const target = 0.46;
-  if (st.p50 > 0.02) fix.exposure = clamp(Math.log2(Math.pow(target, 2.2) / Math.pow(st.p50, 2.2)) / 1.2, -0.7, 0.7) * 0.85;
+  // phơi sáng: trung vị độ sáng (ảnh hiển thị) nằm trong vùng 0,40–0,58 thì giữ (cảnh sáng/tối có chủ ý); tối quá → kéo lên 0,46,
+  // sáng quá → hạ nhẹ về 0,54 (hạ tối đa −0,35: cảnh nhà nhiều cửa sổ hạ mạnh là xỉn)
+  const target = st.p50 < 0.4 ? 0.46 : st.p50 > 0.58 ? 0.54 : st.p50;
+  if (st.p50 > 0.02) fix.exposure = clamp((Math.log2(Math.pow(target, 2.2) / Math.pow(st.p50, 2.2)) / 1.2) * 0.85, -0.35, 0.7);
   // vùng sáng đã sát cháy → bớt tăng sáng
   if (fix.exposure > 0 && st.p98 > 0.94) fix.exposure *= 0.5;
   if (st.rgb) {
     const [R, G, B] = st.rgb;
-    // (1 + .22t)R = (1 − .22t)B
-    fix.temp = clamp((B - R) / (0.22 * (B + R)), -0.8, 0.8) * (1 - keep);
-    // G(1 − .14k) = (R + B)/2
-    fix.tint = clamp((1 - (R + B) / 2 / G) / 0.14, -0.6, 0.6) * (1 - keep);
+    // khớp shader (ánh sáng tuyến tính): R·2^(0,6t) = B·2^(−0,6t) → t = log2(B/R)/1,2 ; G·2^(−0,4k) = (R+B)/2 → k = log2(2G/(R+B))/0,4
+    if (R > 1e-4 && B > 1e-4 && G > 1e-4) {
+      fix.temp = clamp(Math.log2(B / R) / 1.2, -1, 1) * (1 - keep);
+      fix.tint = clamp(Math.log2((2 * G) / (R + B)) / 0.4, -0.6, 0.6) * (1 - keep);
+    }
   }
   // dải sáng hẹp (ảnh bệt, xám) → thêm tương phản
   const range = st.p98 - st.p02;
-  if (range < 0.72) fix.contrast = clamp((0.72 - range) * 0.9, 0, 0.35);
+  if (range < 0.72) fix.contrast = clamp((0.72 - range) * 0.9, 0, 0.25);
   for (const k in fix) fix[k] = +fix[k].toFixed(3);
   return fix;
 }
@@ -327,7 +363,10 @@ export async function analyzeSources(p) {
   for (const s of Object.values(p.sources || {})) {
     if (!s.thumbs?.length) continue;
     const st = [];
-    for (const u of s.thumbs.slice(0, 8)) {
+    // lấy tối đa 8 ảnh rải đều cả cảnh (không chỉ 8 ảnh đầu)
+    const n = s.thumbs.length;
+    const pick = n <= 8 ? s.thumbs : Array.from({length: 8}, (_, i) => s.thumbs[Math.floor(((i + 0.5) * n) / 8)]);
+    for (const u of pick) {
       try {
         const im = await loadImg(u);
         st.push(measure(im, im.naturalWidth, im.naturalHeight));

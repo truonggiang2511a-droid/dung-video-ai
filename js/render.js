@@ -2416,7 +2416,7 @@ export function drawFrame(ctx, p, T, frames, opt = {}) {
   if (!opt.noGrade && gradeActive(p)) {
     const mf = p.sources?.[p.main?.src]?.fix;
     const bf = topB ? p.sources?.[topB.src]?.fix : null;
-    applyGrade(ctx, combine(gradeParams(p.grade), mixFix(mf, bf, topB ? clamp(topB.a) : 0)));
+    applyGrade(ctx, combine(gradeParams(p.grade), mixFix(mf, bf, topB ? clamp(topB.a) : 0)), !!opt.export);
   }
   // màu video + lớp phủ (áp lên cả video chính lẫn cảnh phụ, dưới chữ)
   applyLook(ctx, p.look, T);

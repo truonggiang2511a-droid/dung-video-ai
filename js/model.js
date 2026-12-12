@@ -235,8 +235,10 @@ export function describeOp(p, o) {
       return o.set.filter ? 'Đổi màu video' : 'Chỉnh hiệu ứng toàn video';
     case 'grade':
       return o.say || (o.set?.look ? 'Phủ look màu' : 'Chỉnh màu video');
+    case 'transcript':
+      return o.say || 'Sửa chữ trong lời thoại';
     case 'fix':
-      return `Cân màu cảnh “${p.sources?.[o.src]?.name || ''}”`;
+      return o.say || `Cân màu cảnh “${p.sources?.[o.src]?.name || ''}”`;
     default:
       return '';
   }

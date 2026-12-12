@@ -2,3 +2,5 @@
 import {registerSkillImpl} from './skills.js';
 
 export {registerSkillImpl};
+import './skill-mau.js';
+import './skill-misc.js';

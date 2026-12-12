@@ -1452,7 +1452,7 @@ function renderMedia() {
   if (tab === 'fx') {
     const lk = p.look || {};
     const sl = (k, l) => `<label class="fl">${l} <output>${Math.round((lk[k] || 0) * 100)}%</output><input type="range" min="0" max="1" step="0.05" value="${lk[k] || 0}" data-look="${k}"></label>`;
-    box.innerHTML = `${head}<h5>Màu video</h5><div class="fx-grid">${FILTERS.map(([k, l]) => `<button class="fx-it${(lk.filter || 'none') === k ? ' on' : ''}" data-lookf="${k}"><canvas width="96" height="${Math.round((96 * H) / W)}" data-fxp="${k}"></canvas><small>${l}</small></button>`).join('')}</div>
+    box.innerHTML = `${head}<div class="fx-skill"><span class="skl-ic">🎨</span><p><b>Chỉnh màu chuyên nghiệp</b><small>Tự cân màu từng cảnh cho đều, 12 look điện ảnh, chỉnh tay như phần mềm dựng</small></p><button type="button" class="chip-b acc" data-useskill="mau" data-libtab="skill">Mở</button></div><h5>Màu video</h5><div class="fx-grid">${FILTERS.map(([k, l]) => `<button class="fx-it${(lk.filter || 'none') === k ? ' on' : ''}" data-lookf="${k}"><canvas width="96" height="${Math.round((96 * H) / W)}" data-fxp="${k}"></canvas><small>${l}</small></button>`).join('')}</div>
       ${sl('amt', 'Độ mạnh màu')}
       <h5>Lớp phủ</h5>${sl('vignette', 'Tối 4 góc')}${sl('grain', 'Hạt phim')}${sl('leak', 'Loé sáng trôi')}
       <label class="fl tog"><input type="checkbox" data-look="bars" ${lk.bars ? 'checked' : ''}> Viền điện ảnh (2 dải đen)</label>
@@ -2697,7 +2697,8 @@ function bindSlash() {
       e.preventDefault();
       slashUi.hi = (slashUi.hi + (e.key === 'ArrowDown' ? 1 : -1) + slashUi.items.length) % slashUi.items.length;
       renderSlash(inp.value);
-    } else if ((e.key === 'Enter' || e.key === 'Tab') && slashUi.items.length && !/\s/.test(inp.value)) {
+    } else if ((e.key === 'Enter' || e.key === 'Tab') && slashUi.items.length && !/\s/.test(inp.value) && !(e.key === 'Enter' && inp.value.trim().toLowerCase() === slashUi.items[slashUi.hi][0])) {
+      // gõ đủ lệnh (vd “/mau”) rồi Enter → chạy luôn (không chỉ điền lệnh)
       e.preventDefault();
       e.stopImmediatePropagation();
       useSlash(slashUi.items[slashUi.hi][0]);
