@@ -167,6 +167,75 @@ export async function reviewPlan(p, ops) {
   return fixes;
 }
 
+// CHẤM ĐIỂM bản nháp đã dựng (chạy trước khi xuất, không sửa dự án thật): đo chữ tràn khung / chồng nhau /
+// chìm nền bằng đúng cách của reviewPlan nhưng trên bản sao → trả điểm + các chỗ nên sửa kèm cách sửa sẵn.
+// Khách bấm "Tự sửa giúp tôi" ở hộp duyệt thì main.js áp các cách sửa này bằng op update thường.
+export async function scoreDraft(p) {
+  const fixes = [];
+  if (!p?.texts?.length) return {score: null, fixes};
+  const clone = JSON.parse(JSON.stringify(p));
+  const cv = document.createElement('canvas');
+  cv.width = 270;
+  cv.height = Math.round((270 * H) / W);
+  const g = cv.getContext('2d');
+  g.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+  const boxesAt = (T) => drawFrame(g, clone, T, {main: null, broll: {}}, {placeholder: true}) || [];
+  let penalty = 0;
+  for (const t of (clone.texts || []).slice(0, 24)) {
+    const T = t.start + Math.min(1.1, (t.dur || 3) * 0.55);
+    let bx = boxesAt(T);
+    let tb = bx.find((b) => b.id === t.id);
+    if (!tb) continue;
+    const after = {};
+    const notes = [];
+    if (tb.x < 8 || tb.x + tb.w > W - 8) {
+      const k = clamp(((W - 40) / tb.w) * 0.97, 0.5, 1);
+      t.size = +(((t.size || 1)) * k).toFixed(2);
+      after.size = t.size;
+      notes.push(`chữ “${String(t.main || '').slice(0, 18)}” tràn mép khung`);
+      penalty += 12;
+      bx = boxesAt(T);
+      tb = bx.find((b) => b.id === t.id) || tb;
+    }
+    const comp = (clone.stickers || []).find((s) => s.attach === t.id);
+    const others = (list) => list.filter((b) => b.id !== t.id && b.id !== comp?.id && !(b.type === 'sticker' && DECOR.has((clone.stickers || []).find((s) => s.id === b.id)?.key)));
+    if (others(bx).some((b) => hit(tb, b) > tb.w * tb.h * 0.12)) {
+      const y0 = t.y ?? 0.2;
+      const cands = [0.14, 0.2, 0.26, 0.56, 0.62].filter((y) => Math.abs(y - y0) > 0.03).sort((a, b) => Math.abs(a - y0) - Math.abs(b - y0));
+      let moved = null;
+      for (const y of cands) {
+        t.y = y;
+        const bb = boxesAt(T);
+        const nb = bb.find((b) => b.id === t.id);
+        if (nb && !others(bb).some((b) => hit(nb, b) > nb.w * nb.h * 0.12)) {
+          moved = y;
+          tb = nb;
+          break;
+        }
+      }
+      if (moved !== null) {
+        after.y = moved;
+        notes.push(`chữ “${String(t.main || '').slice(0, 18)}” chồng lên chữ/thẻ khác`);
+      } else {
+        t.y = y0;
+        notes.push(`chữ “${String(t.main || '').slice(0, 18)}” chồng lên chữ/thẻ khác (chưa tìm được chỗ trống)`);
+      }
+      penalty += 8;
+    }
+    if (WEAK.has(t.style || '3d')) {
+      const L = await bgLum(clone, T, tb).catch(() => null);
+      if (L !== null && ratio(lumHex(t.color), L) < 1.8) {
+        t.style = 'stroke2';
+        after.style = 'stroke2';
+        notes.push(`chữ “${String(t.main || '').slice(0, 18)}” dễ chìm trên nền`);
+        penalty += 6;
+      }
+    }
+    if (notes.length) fixes.push({id: t.id, say: notes.join(' · '), ...(Object.keys(after).length ? {after} : {})});
+  }
+  return {score: Math.max(20, 100 - penalty), fixes};
+}
+
 // ---------- lý do chọn (ngắn, tiếng Việt) ----------
 const LOOK_WHY = {bright: 'sáng, sạch — nhà cửa / sản phẩm nhìn rõ', vivid: 'màu rực, bắt mắt khi khách lướt', warm: 'tông ấm làm món ăn / không gian ấm cúng hơn', cool: 'tông mát, hiện đại', film: 'tông điện ảnh, sang', vintage: 'tông cổ điển, hoài niệm', moody: 'tông trầm, có chiều sâu', bw: 'đen trắng nghệ thuật', none: 'giữ màu gốc của video'};
 function fontWhy(key) {

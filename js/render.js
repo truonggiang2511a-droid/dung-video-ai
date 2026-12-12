@@ -192,6 +192,13 @@ export function spring(t, damping = 12, stiffness = 160) {
   const wd = w * Math.sqrt(1 - z * z);
   return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t));
 }
+// bộ thông số lò xo dùng chung [damping, stiffness]: mềm / dứt khoát / nảy
+export const SPRING_PRESETS = {soft: [14, 150], snappy: [12, 220], bouncy: [8, 180]};
+// hệ số lúc phần tử thu lại trước khi biến mất (cuối clip): 1 → 0, cong nhẹ cho tự nhiên
+export function springOut(t, dur, outDur = 0.28) {
+  const k = clamp((dur - t) / outDur);
+  return 1 - Math.pow(1 - k, 2);
+}
 const easeOut = (x) => 1 - Math.pow(1 - clamp(x), 3);
 const easeSine = (x) => 0.5 - Math.cos(Math.PI * clamp(x)) / 2;
 const easeInOut = (x) => {
@@ -412,6 +419,35 @@ export function applyLook(ctx, look, T) {
       break;
   }
   ctx.globalCompositeOperation = 'source-over';
+  // Chỉnh tay (thiếu trường = bỏ qua, giữ nguyên hành vi cũ)
+  {
+    const adj = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : 0);
+    const hex = (s) => typeof s === 'string' && /^#[0-9a-fA-F]{6}$/.test(s);
+    const ex = adj(look.exposure, -1, 1);
+    if (ex > 0) blend(ctx, 'screen', '#ffffff', 0.35 * ex);
+    else if (ex < 0) blend(ctx, 'multiply', '#000000', 0.35 * -ex);
+    const tp = adj(look.temp, -1, 1);
+    if (tp > 0) blend(ctx, 'soft-light', '#ff9a3c', 0.5 * tp);
+    else if (tp < 0) blend(ctx, 'soft-light', '#3c8cff', 0.5 * -tp);
+    const ti = adj(look.tint, -1, 1);
+    if (ti > 0) blend(ctx, 'soft-light', '#ff5fb8', 0.35 * ti);
+    else if (ti < 0) blend(ctx, 'soft-light', '#4dff88', 0.35 * -ti);
+    const ct = adj(look.contrast, -1, 1);
+    if (ct > 0) blend(ctx, 'overlay', '#ffffff', 0.3 * ct);
+    else if (ct < 0) blend(ctx, 'overlay', '#808080', 0.3 * -ct);
+    const sa = adj(look.saturation, -1, 1);
+    if (sa > 0) blend(ctx, 'saturation', '#ff0000', 0.3 * sa);
+    else if (sa < 0) blend(ctx, 'saturation', '#808080', 0.5 * -sa);
+    if (hex(look.lift)) {
+      const a = adj(look.liftAmt, 0, 1);
+      if (a > 0) blend(ctx, 'multiply', look.lift, 0.45 * a);
+    }
+    if (hex(look.gain)) {
+      const a = adj(look.gainAmt, 0, 1);
+      if (a > 0) blend(ctx, 'screen', look.gain, 0.45 * a);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
   // loé sáng trôi (light leak)
   if (look.leak > 0) {
     ctx.globalCompositeOperation = 'screen';
@@ -476,6 +512,11 @@ export const TEXT_STYLES = [
   ['gradient', 'Chuyển màu'],
   ['tape', 'Nhãn dán'],
   ['bubble', 'Bong bóng thoại'],
+  ['gold', 'Vàng kim'],
+  ['chrome', 'Kim loại'],
+  ['comic', 'Comic'],
+  ['sticker', 'Nhãn nổi'],
+  ['ice', 'Băng'],
 ];
 // Mẫu chữ có sẵn (kho “Chữ mẫu”): kiểu + chuyển động + font + màu. Font là khoá trong kho font (font-list.js).
 export const TEXT_PRESETS = [
@@ -660,6 +701,75 @@ function paintText(ctx, s, x, y, {style, color, size}) {
     ctx.strokeText(s, x, y);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(s, x, y);
+  } else if (style === 'gold') {
+    // vàng kim: dải chuyển sắc vàng + viền nâu đậm + khối đổ lệch
+    const g = ctx.createLinearGradient(0, y - size * 0.55, 0, y + size * 0.25);
+    g.addColorStop(0, '#fff7d0');
+    g.addColorStop(0.42, '#ffd21f');
+    g.addColorStop(0.62, '#c98a00');
+    g.addColorStop(0.78, '#ffe27a');
+    g.addColorStop(1, '#8a5a00');
+    shText(ctx, s, x, y, 22 + size * 0.08, 7, 0.5);
+    ctx.lineWidth = size * 0.075;
+    ctx.strokeStyle = '#5a3800';
+    ctx.strokeText(s, x, y);
+    ctx.fillStyle = g;
+    ctx.fillText(s, x, y);
+  } else if (style === 'chrome') {
+    // kim loại: dải sáng tối như thép bóng + viền tối mỏng
+    const g = ctx.createLinearGradient(0, y - size * 0.55, 0, y + size * 0.25);
+    g.addColorStop(0, '#f4f8ff');
+    g.addColorStop(0.38, '#9fb6d8');
+    g.addColorStop(0.55, '#3a4f6e');
+    g.addColorStop(0.72, '#dbe8ff');
+    g.addColorStop(1, '#5d7396');
+    shText(ctx, s, x, y, 20 + size * 0.07, 6, 0.5);
+    ctx.lineWidth = size * 0.06;
+    ctx.strokeStyle = '#101820';
+    ctx.strokeText(s, x, y);
+    ctx.fillStyle = g;
+    ctx.fillText(s, x, y);
+  } else if (style === 'comic') {
+    // comic: viền đen dày + khối đổ cứng lệch + chữ màu
+    const depth = Math.max(4, Math.round(size / 14));
+    ctx.fillStyle = '#141414';
+    for (let i = depth; i >= 1; i--) ctx.fillText(s, x + i * 1.6, y + i * 1.6);
+    ctx.lineWidth = size * 0.14;
+    ctx.strokeStyle = '#141414';
+    ctx.strokeText(s, x, y);
+    ctx.lineWidth = size * 0.06;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeText(s, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(s, x, y);
+  } else if (style === 'sticker') {
+    // nhãn nổi: viền trắng dày + viền màu ngoài cùng (dán sticker)
+    ctx.lineWidth = size * 0.26;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeText(s, x, y);
+    ctx.lineWidth = size * 0.34;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha *= 0.35;
+    ctx.strokeText(s, x, y);
+    ctx.globalAlpha /= 0.35;
+    ctx.lineWidth = size * 0.16;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeText(s, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(s, x, y);
+  } else if (style === 'ice') {
+    // băng: dải xanh băng lạnh + viền trắng lạnh
+    const g = ctx.createLinearGradient(0, y - size * 0.55, 0, y + size * 0.25);
+    g.addColorStop(0, '#f2fbff');
+    g.addColorStop(0.45, '#9fdcff');
+    g.addColorStop(0.75, '#3d8fd6');
+    g.addColorStop(1, '#1d4f8c');
+    shText(ctx, s, x, y, 20 + size * 0.07, 6, 0.5);
+    ctx.lineWidth = size * 0.07;
+    ctx.strokeStyle = '#eaf8ff';
+    ctx.strokeText(s, x, y);
+    ctx.fillStyle = g;
+    ctx.fillText(s, x, y);
   } else {
     // flat / box / tape / bubble: chữ phẳng (nền khối vẽ riêng)
     if (style === 'flat') shText(ctx, s, x, y, 22, 6, 0.5);
@@ -722,7 +832,7 @@ function textBlock(ctx, style, color, w, size, t) {
   ctx.restore();
 }
 
-function drawLockup(ctx, it, t, boxes, noIcon = false) {
+function drawLockup(ctx, it, t, boxes, noIcon = false, dim = 1) {
   const dur = it.dur;
   const out = clamp((dur - t) / 0.3);
   if (out <= 0) return;
@@ -735,7 +845,7 @@ function drawLockup(ctx, it, t, boxes, noIcon = false) {
   const iconP = spring(t - 0.3, 9, 120);
   let size = 150 * (it.size || 1);
   ctx.save();
-  ctx.globalAlpha = out;
+  ctx.globalAlpha = out * dim;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -754,7 +864,7 @@ function drawLockup(ctx, it, t, boxes, noIcon = false) {
     const pad = ['box', 'tape', 'bubble', 'highlight'].includes(it.style) ? size * 0.2 : size * 0.08;
     ctx.save();
     ctx.font = `800 ${Math.round(ls)}px BVP, sans-serif`;
-    ctx.globalAlpha = out * clamp(leadP);
+    ctx.globalAlpha = out * clamp(leadP) * dim;
     ctx.translate((1 - leadP) * -260, 0);
     const ly = cy - Math.max(size * 0.62, asc + pad + ls * 0.5);
     shText(ctx, it.lead.toUpperCase(), cx, ly, 14, 3, 0.6);
@@ -789,13 +899,17 @@ function drawLockup(ctx, it, t, boxes, noIcon = false) {
       if (after > 0 && after < 0.3) dx = Math.sin(after * 90) * size * 0.05 * (1 - after / 0.3);
       break;
     }
-    case 'slide':
-      dx = (1 - easeOut(tm / 0.38)) * -W * 0.7;
+    case 'slide': {
+      const k = spring(tm, 12, 200);
+      dx = (1 - k) * -W * 0.7;
       a = clamp(tm / 0.15);
       break;
-    case 'rise':
-      dy = (1 - easeOut(tm / 0.42)) * size * 1.05;
+    }
+    case 'rise': {
+      const k = spring(tm, 11, 170);
+      dy = (1 - k) * size * 1.05;
       break;
+    }
     case 'bounce':
       dy = -(1 - spring(tm, 7, 130)) * H * 0.22;
       a = clamp(tm / 0.08);
@@ -805,7 +919,7 @@ function drawLockup(ctx, it, t, boxes, noIcon = false) {
       a = clamp(tm / 0.1);
       break;
     case 'spread':
-      spread = (1 - easeOut(tm / 0.5)) * size * 0.45;
+      spread = (1 - spring(tm, 12, 190)) * size * 0.45;
       a = clamp(tm / 0.3);
       break;
     case 'type':
@@ -824,10 +938,15 @@ function drawLockup(ctx, it, t, boxes, noIcon = false) {
       a = clamp(mainP * 1.3);
     }
   }
+  // cuối clip: thu nhẹ + dạt lên chút thay vì chỉ mờ dần
+  if (out < 1) {
+    sc *= 0.94 + 0.06 * out;
+    dy -= (1 - out) * 8;
+  }
   const perChar = motion === 'type' || motion === 'wave' || spread > 0.5;
   const fullW = mw + spread * Math.max(0, txt.length - 1);
   ctx.save();
-  ctx.globalAlpha = out * clamp(a);
+  ctx.globalAlpha = out * clamp(a) * dim;
   ctx.translate(cx + dx, cy + dy);
   if (motion === 'rise') {
     ctx.beginPath();
@@ -887,7 +1006,7 @@ function drawLockup(ctx, it, t, boxes, noIcon = false) {
   // tầng 3: chữ ký tay
   if (it.sign) {
     ctx.save();
-    ctx.globalAlpha = out * signP;
+    ctx.globalAlpha = out * signP * dim;
     ctx.translate(cx, cy + size * 0.62 + (1 - signP) * 20);
     ctx.rotate((-4 * Math.PI) / 180);
     ctx.font = `italic 500 ${Math.round(58 * (it.size || 1))}px BVP, sans-serif`;
@@ -2012,6 +2131,9 @@ export const SUB_STYLES = {
   box: {label: 'Hộp màu', upper: true, size: 92},
   pop: {label: 'Bật từng chữ', upper: false, size: 92},
   clean: {label: 'Tối giản', upper: false, size: 66},
+  dim: {label: 'Mờ chữ cũ', upper: true, size: 96},
+  underline: {label: 'Gạch chân', upper: true, size: 92},
+  bigword: {label: 'Chữ to từng từ', upper: true, size: 96},
 };
 const isNum = (w) => /\d/.test(w);
 function lightColor(hex) {
@@ -2075,12 +2197,12 @@ function drawSubs(ctx, p, T, low) {
     const cx = x + ww / 2;
     x += ww + gap * k;
     const started = T >= w.s;
-    if (style === 'pop' && !started) return;
+    if ((style === 'pop' || style === 'bigword') && !started) return;
     const pp = started ? clamp((T - w.s) / 0.14) : 0;
     const bounce = i === act ? 1 + 0.14 * Math.sin(Math.min(1, pp) * Math.PI) * (1 - pp * 0.3) + 0.04 : 1;
     ctx.save();
     ctx.translate(cx, y + (style === 'pop' ? (1 - pp) * 18 : 0));
-    let sc = k * (style === 'pop' ? 0.6 + 0.4 * easeOut(pp) + Math.sin(pp * Math.PI) * 0.08 : bounce);
+    let sc = k * (style === 'pop' ? 0.6 + 0.4 * easeOut(pp) + Math.sin(pp * Math.PI) * 0.08 : style === 'bigword' ? (i === act ? 1 + 0.28 * Math.sin(Math.min(1, pp) * Math.PI) : 0.85) : bounce);
     ctx.scale(sc, sc);
     if (style === 'pop') ctx.globalAlpha *= Math.min(1, pp * 1.4);
     let fill = base;
@@ -2096,7 +2218,8 @@ function drawSubs(ctx, p, T, low) {
       ctx.fill();
       fill = lightColor(hl) ? '#111111' : '#ffffff';
     } else {
-      if (style === 'karaoke' && i === act) fill = hl;
+      if (style === 'dim' && act >= 0 && i < act) fill = '#9aa0a6';
+      else if ((style === 'karaoke' || style === 'underline' || style === 'dim' || style === 'bigword') && i === act) fill = hl;
       else if (isNum(w.w) && style !== 'box') fill = hl;
       // bóng đổ giả (chữ đen lệch xuống) thay shadowBlur: phụ đề vẽ MỖI khung, shadowBlur trên iPhone rất chậm
       ctx.lineWidth = size * 0.16;
@@ -2107,6 +2230,11 @@ function drawSubs(ctx, p, T, low) {
     }
     ctx.fillStyle = fill;
     ctx.fillText(w.t, 0, 2);
+    if (style === 'underline' && i === act) {
+      ctx.fillStyle = hl;
+      roundRect(ctx, -widths[i] / 2, size * 0.52, widths[i], size * 0.13, size * 0.06);
+      ctx.fill();
+    }
     ctx.restore();
   });
   ctx.restore();
@@ -2122,7 +2250,7 @@ function drawCta(ctx, p, T, D) {
   const pp = spring(t, 12, 150);
   const pulse = 1 + Math.sin(t * 6) * 0.025;
   ctx.save();
-  ctx.translate(W / 2, H * 0.66);
+  ctx.translate(W / 2, H * (c.y ?? 0.66));
   ctx.scale(pp * pulse, pp * pulse);
   ctx.font = '400 84px Anton, sans-serif';
   ctx.textAlign = 'center';
@@ -2227,7 +2355,42 @@ export function roundRect(ctx, x, y, w, h, r) {
 
 // ---------- Vẽ một khung ----------
 // frames: { main: {img,w,h}|null, broll: {[id]: {img,w,h}} }
+// ---------- Tầng "luồn sau người" ----------
+// Có phần tử bật behind đang hiện tại T không (chỉ tính khi video chính không bị cảnh phụ che)
+export function hasBehindAt(p, T) {
+  if (activeBrolls(p, T).length) return false;
+  for (const it of p.texts || []) if (it.behind && T >= it.start && T < it.start + it.dur) return true;
+  for (const it of p.stickers || []) if (it.kind === 'gfx' && it.key === 'bignum' && it.behind && T >= it.start && T < it.start + it.dur) return true;
+  return false;
+}
+
+// lớp người để đè lên chữ "luồn sau người": chép khung ĐANG VẼ (video + màu, CHƯA có chữ) rồi giữ lại
+// phần người theo mask. Mask phủ đúng cách video chính đang được vẽ (cùng zoom/lệch — lastMainCover).
+let personScratch = null;
+let lastMainCover = null;
+function grabPerson(ctx, matte) {
+  const cw = ctx.canvas.width;
+  const ch = ctx.canvas.height;
+  personScratch ||= document.createElement('canvas');
+  if (personScratch.width !== cw || personScratch.height !== ch) {
+    personScratch.width = cw;
+    personScratch.height = ch;
+  }
+  const pg = personScratch.getContext('2d');
+  pg.setTransform(1, 0, 0, 1, 0, 0);
+  pg.globalCompositeOperation = 'source-over';
+  pg.clearRect(0, 0, cw, ch);
+  pg.drawImage(ctx.canvas, 0, 0);
+  pg.globalCompositeOperation = 'destination-in';
+  const cv = lastMainCover;
+  if (cv && cv.w && cv.h) drawCover(pg, {img: matte, w: matte.width, h: matte.height}, cv.z, cv.dx, cv.dy);
+  else pg.drawImage(matte, 0, 0, cw, ch);
+  pg.globalCompositeOperation = 'source-over';
+  return personScratch;
+}
+
 export function drawFrame(ctx, p, T, frames, opt = {}) {
+  opt = opt || {};
   const boxes = [];
   const D = duration(p);
   ctx.save();
@@ -2265,6 +2428,8 @@ export function drawFrame(ctx, p, T, frames, opt = {}) {
   }
   // giữ vùng mặt người nói (~38% chiều cao) đứng yên khi zoom, không phóng vào bụng
   const dyFace = H * 0.12 * (z - 1);
+  // nhớ cách video chính đang được phủ (zoom + lệch) để lớp người "luồn sau người" khớp đúng vị trí
+  lastMainCover = frames.main ? {z, dx: jx, dy: dyFace + jy, w: frames.main.w, h: frames.main.h} : null;
   if (jtr === 'whip' && jt < 0.2 && frames.main) {
     // lia nhanh: vệt nhoè theo hướng chạy
     ctx.save();
@@ -2420,33 +2585,51 @@ export function drawFrame(ctx, p, T, frames, opt = {}) {
     ctx.restore();
   }
 
-  // 3. chữ
+  // 3. chữ — tầng "luồn sau người": chữ bật behind vẽ trước, đè lớp người đã tách lên, rồi chữ thường
   let lockActive = false;
   const ctaOn = p.cta?.on && T >= Math.max(0, D - (p.cta.len || 4));
   // mỗi chữ chỉ 1 thứ đi kèm: có hình gắn (emoji / emoji động / icon) thì không vẽ icon liền chữ
   const withPic = new Set();
   for (const it of p.stickers || []) if (it.attach) withPic.add(it.attach);
-  for (const it of p.texts || []) {
-    if (T < it.start || T >= it.start + it.dur) continue;
-    lockActive = true;
-    drawLockup(ctx, it, T - it.start, boxes, withPic.has(it.id));
-  }
-
-  // 3b. hình minh hoạ / icon động (hình gắn chữ: thời gian + vị trí theo chữ)
-  for (const it of p.stickers || []) {
-    if (it.attach) {
-      const tx = (p.texts || []).find((x) => x.id === it.attach);
-      if (!tx) continue;
-      const s0 = tx.start + (it.lag ?? 0.2);
-      const e0 = tx.start + tx.dur;
-      if (T < s0 || T >= e0) continue;
-      const box = boxes.find((b) => b.id === tx.id);
-      drawSticker(ctx, {...it, dur: e0 - s0}, T - s0, boxes, box);
-      continue;
+  const matte = frames?.matte && hasBehindAt(p, T) ? frames.matte : null;
+  const dim = !matte && opt.mattePending ? 0.85 : 1;
+  // chụp lớp người TRƯỚC khi vẽ chữ behind (khung sạch video + màu), đè lại sau khi vẽ
+  const personLayer = matte ? grabPerson(ctx, matte) : null;
+  const drawTexts = (behind) => {
+    for (const it of p.texts || []) {
+      if (!!it.behind !== behind) continue;
+      if (T < it.start || T >= it.start + it.dur) continue;
+      lockActive = true;
+      drawLockup(ctx, it, T - it.start, boxes, withPic.has(it.id), behind ? dim : 1);
     }
-    if (T < it.start || T >= it.start + it.dur) continue;
-    drawSticker(ctx, it, T - it.start, boxes);
+  };
+  const drawStickers = (behind) => {
+    for (const it of p.stickers || []) {
+      if ((it.kind === 'gfx' && it.key === 'bignum' && !!it.behind) !== behind) continue;
+      if (it.attach) {
+        const tx = (p.texts || []).find((x) => x.id === it.attach);
+        if (!tx) continue;
+        const s0 = tx.start + (it.lag ?? 0.2);
+        const e0 = tx.start + tx.dur;
+        if (T < s0 || T >= e0) continue;
+        const box = boxes.find((b) => b.id === tx.id);
+        drawSticker(ctx, {...it, dur: e0 - s0}, T - s0, boxes, box);
+        continue;
+      }
+      if (T < it.start || T >= it.start + it.dur) continue;
+      drawSticker(ctx, it, T - it.start, boxes);
+    }
+  };
+  drawTexts(true);
+  drawStickers(true);
+  if (personLayer) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(personLayer, 0, 0);
+    ctx.restore();
   }
+  drawTexts(false);
+  drawStickers(false);
 
   // 4. phụ đề
   // bảng các bước / bảng tích đang hiện ở giữa khung → phụ đề hạ xuống đáy (luật skill chuyên gia nói)

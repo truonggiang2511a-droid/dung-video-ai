@@ -52,6 +52,9 @@ export function find(p, id) {
 
 const MIN_SEG = 0.08;
 
+// nhận cả true/1/'1' cho công tắc "luồn sau người"
+const truthy = (v) => v === true || v === 1 || v === '1';
+
 // Bỏ đoạn [a,b] (giây nguồn) khỏi video chính
 function cutRange(p, a, b) {
   const out = [];
@@ -117,11 +120,15 @@ export function applyOp(p, o) {
       break;
     }
     case 'add':
+      if (o.item && typeof o.item === 'object' && 'behind' in o.item) o.item.behind = truthy(o.item.behind);
       p[o.list].push(o.item);
       break;
     case 'update': {
       const f = find(p, o.id);
-      if (f) Object.assign(f.item, o.set);
+      if (f) {
+        if ('behind' in o.set) o.set = {...o.set, behind: truthy(o.set.behind)};
+        Object.assign(f.item, o.set);
+      }
       break;
     }
     case 'remove': {
@@ -150,9 +157,28 @@ export function applyOp(p, o) {
         else p.main.segs[o.i].tr = o.tr;
       }
       break;
-    case 'look':
-      p.look = Object.assign(p.look || {filter: 'none', amt: 0.6, vignette: 0, grain: 0}, o.set);
+    case 'look': {
+      const set = {...(o.set || {})};
+      for (const f of ['temp', 'tint', 'exposure', 'contrast', 'saturation']) {
+        if (f in set) {
+          const v = set[f];
+          if (typeof v === 'number' && Number.isFinite(v)) set[f] = Math.max(-1, Math.min(1, v));
+          else delete set[f];
+        }
+      }
+      for (const f of ['liftAmt', 'gainAmt']) {
+        if (f in set) {
+          const v = set[f];
+          if (typeof v === 'number' && Number.isFinite(v)) set[f] = Math.max(0, Math.min(1, v));
+          else delete set[f];
+        }
+      }
+      for (const f of ['lift', 'gain']) {
+        if (f in set && !(typeof set[f] === 'string' && /^#[0-9a-fA-F]{6}$/.test(set[f]))) delete set[f];
+      }
+      p.look = Object.assign(p.look || {filter: 'none', amt: 0.6, vignette: 0, grain: 0}, set);
       break;
+    }
     case 'transcript':
       p.transcript = o.value;
       break;

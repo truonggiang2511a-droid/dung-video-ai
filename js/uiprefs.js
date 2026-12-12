@@ -1,5 +1,6 @@
 // Bố cục kéo giãn + Cài đặt giao diện (2/11): khách tự đổi bề rộng cột chat / bảng sửa,
 // độ cao làn timeline, cỡ chữ bảng sửa, ẩn/hiện cột Trợ lý AI. Nhớ trên máy (localStorage dv.ui).
+import {BYOK_PROVIDERS, byokCfg, saveByok, clearByok, testByok} from './byok.js';
 const KEY = 'dv.ui';
 const $ = (s) => document.querySelector(s);
 
@@ -103,12 +104,25 @@ export function openUiSettings(onLayout = () => {}) {
     `<div class="seg" data-k="${key}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const render = () => {
     const tkPct = Math.round((ui.tk || 1) * 100);
+    const bk = byokCfg() || {};
+    const prov = BYOK_PROVIDERS.find((x) => x.id === bk.provider) || BYOK_PROVIDERS[1];
     d.innerHTML = `<div class="dlg-card uiset" role="dialog" aria-modal="true" aria-labelledby="uiT">
       <h3 id="uiT">Cài đặt giao diện</h3>
       <p style="margin:0;color:var(--mu);font-size:12.5px">${desk ? 'Mẹo: kéo các vạch chia giữa các cột và trên timeline để đổi kích thước; bấm đúp vạch chia để về mặc định.' : 'Mẹo: kéo vạch nhỏ phía trên timeline lên / xuống để đổi độ cao timeline.'}</p>
       <div class="us-row"><b>Cỡ chữ bảng sửa và trò chuyện</b>${seg('fz', [[0.9, 'Nhỏ'], [1, 'Vừa'], [1.12, 'Lớn']], ui.fz || 1)}</div>
       <div class="us-row"><b>Độ cao làn timeline: ${tkPct}%</b><input type="range" min="${TK[0] * 100}" max="${TK[1] * 100}" step="5" value="${tkPct}" data-k="tk" aria-label="Độ cao làn timeline"><small>Làn cao hơn dễ chạm và kéo clip hơn; khung xem sẽ nhỏ lại.</small></div>
       ${desk ? `<div class="us-row"><b>Cột Trợ lý AI bên trái</b>${seg('chat', [[1, 'Hiện'], [0, 'Ẩn (vào tab)']], ui.chat === false ? 0 : 1)}<small>${wide ? 'Ẩn để khung xem rộng hơn; trò chuyện vẫn ở tab “Trợ lý AI” của bảng phải.' : 'Chỉ có tác dụng khi màn hình rộng từ 1200 px.'}</small></div>` : ''}
+      <div class="us-row"><b>AI của tôi — dùng khóa riêng của bạn</b>
+        <small>Tùy chọn: dán khóa Claude hoặc OpenAI (DeepSeek, OpenRouter…) để app dùng khóa của bạn, tiền AI do hãng trừ vào tài khoản của bạn. Khóa chỉ ở trên máy này, gửi qua máy chủ rồi bỏ, không lưu phía máy chủ.</small>
+        <label class="fl">Hãng<select data-byok="provider">${BYOK_PROVIDERS.map((x) => `<option value="${x.id}"${prov.id === x.id ? ' selected' : ''}>${x.label}</option>`).join('')}</select></label>
+        <label class="fl">Khóa API<input type="password" data-byok="key" value="" placeholder="${prov.keyHint}" autocomplete="off"></label>
+        <label class="fl">Model làm chữ / sửa theo lời<input data-byok="model" list="byokModels" placeholder="Gõ tự do tên model, hoặc chọn gợi ý" autocomplete="off"><datalist id="byokModels">${prov.models.map((m) => `<option value="${m}"></option>`).join('')}</datalist></label>
+        <label class="fl">Model nhìn ảnh / video<input data-byok="visionModel" list="byokVision" placeholder="Để trống = dùng model làm chữ" autocomplete="off"><datalist id="byokVision">${prov.vision.map((m) => `<option value="${m}"></option>`).join('')}</datalist></label>
+        <label class="fl">Địa chỉ máy chủ AI (nâng cao)<input data-byok="baseURL" placeholder="${prov.base}" autocomplete="off"></label>
+        <label class="fl tog"><input type="checkbox" data-byok="remember"${bk.key ? ' checked' : ''}> Nhớ khóa trên máy này (bỏ tick: chỉ nhớ trong lần mở app này)</label>
+        <p id="byokSt" class="hint">${bk.key ? 'Đang bật khóa riêng. Bấm “Kiểm tra kết nối” để chắc chắn còn dùng được.' : 'Chưa bật — app đang dùng AI mặc định.'}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn ghost" data-byok-act="test">Kiểm tra kết nối</button><button type="button" class="btn ghost" data-byok-act="clear">Xóa khóa</button></div>
+      </div>
       <div class="us-foot"><button type="button" class="btn ghost" data-act2="reset">Khôi phục mặc định</button><span class="sp" style="flex:1"></span><button type="button" class="btn primary" data-act2="close">Xong</button></div>
     </div>`;
   };
@@ -119,7 +133,23 @@ export function openUiSettings(onLayout = () => {}) {
   };
   render();
   d.hidden = false;
-  d.onclick = (e) => {
+  const collectByok = () => {
+    const g = (k) => d.querySelector(`[data-byok="${k}"]`);
+    const cur = byokCfg();
+    return {
+      provider: g('provider')?.value || 'openai',
+      key: (g('key')?.value || '').trim() || cur?.key || '',
+      model: (g('model')?.value || '').trim(),
+      visionModel: (g('visionModel')?.value || '').trim(),
+      baseURL: (g('baseURL')?.value || '').trim(),
+      remember: !!g('remember')?.checked,
+    };
+  };
+  const byokStatus = (t) => {
+    const el = d.querySelector('#byokSt');
+    if (el) el.textContent = t;
+  };
+  d.onclick = async (e) => {
     if (e.target === d || e.target.closest('[data-act2="close"]')) {
       d.hidden = true;
       return;
@@ -128,6 +158,35 @@ export function openUiSettings(onLayout = () => {}) {
       for (const k of Object.keys(ui)) delete ui[k];
       change();
       render();
+      return;
+    }
+    const bAct = e.target.closest('[data-byok-act]');
+    if (bAct) {
+      if (bAct.dataset.byokAct === 'clear') {
+        clearByok();
+        for (const f of d.querySelectorAll('[data-byok]')) {
+          if (f.type === 'checkbox') f.checked = false;
+          else if (f.dataset.byok !== 'provider') f.value = '';
+        }
+        byokStatus('Đã xóa khóa. App dùng AI mặc định.');
+        return;
+      }
+      const cfg = collectByok();
+      if (!cfg.key) {
+        byokStatus('Hãy dán khóa API trước khi kiểm tra.');
+        return;
+      }
+      saveByok(cfg, cfg.remember);
+      bAct.disabled = true;
+      byokStatus('Đang kiểm tra kết nối…');
+      try {
+        await testByok(byokCfg());
+        byokStatus('Kết nối tốt — app đang dùng khóa AI của bạn.');
+      } catch (err) {
+        byokStatus('Chưa nối được: ' + (err.message || 'lỗi không rõ') + '. Kiểm tra lại khóa/model rồi thử lại.');
+      } finally {
+        bAct.disabled = false;
+      }
       return;
     }
     const b = e.target.closest('.seg button');
@@ -148,5 +207,24 @@ export function openUiSettings(onLayout = () => {}) {
     const lab = e.target.previousElementSibling;
     if (lab) lab.textContent = `Độ cao làn timeline: ${Math.round(v * 100)}%`;
   };
-  d.onchange = () => onLayout();
+  d.onchange = (e) => {
+    const f = e.target.closest?.('[data-byok]');
+    if (f) {
+      if (f.dataset.byok === 'provider') {
+        const prov = BYOK_PROVIDERS.find((x) => x.id === f.value) || BYOK_PROVIDERS[1];
+        const lm = d.querySelector('#byokModels');
+        const lv = d.querySelector('#byokVision');
+        if (lm) lm.innerHTML = prov.models.map((m) => `<option value="${m}"></option>`).join('');
+        if (lv) lv.innerHTML = prov.vision.map((m) => `<option value="${m}"></option>`).join('');
+        const bu = d.querySelector('[data-byok="baseURL"]');
+        if (bu) bu.placeholder = prov.base;
+        const ki = d.querySelector('[data-byok="key"]');
+        if (ki) ki.placeholder = prov.keyHint;
+      }
+      const cfg = collectByok();
+      if (cfg.key) saveByok(cfg, cfg.remember);
+      return;
+    }
+    onLayout();
+  };
 }

@@ -50,7 +50,8 @@ const OAI_KEY = 'sk-proj-test0123456789abcdefghij';
   }
   const keys = await p.evaluate(() => JSON.parse(localStorage.getItem('dv.keys') || '{}'));
   ok(keys.fal?.ok && keys.openai?.ok, 'lưu + kiểm khoá fal.ai và OpenAI qua máy chủ');
-  ok(keys.brain === 'openai', 'dán khoá OpenAI → trợ lý chat tự dùng AI của khách');
+  const bk = await p.evaluate(() => JSON.parse(localStorage.getItem('dv.byok.keep') || 'null'));
+  ok(bk?.provider === 'openai' && bk.key === keys.openai.key, 'dán khoá OpenAI → trợ lý chat tự dùng AI của khách (chung mục “AI của tôi”)');
   await p.screenshot({path: `test/gen-${tag}-3-keys-ok.png`});
   await p.click('#keysDlg [data-close]');
   ok((await p.locator('#keysLbl').textContent()).includes('fal'), 'nút Kết nối AI hiện hãng đã nối: ' + (await p.locator('#keysLbl').textContent()));

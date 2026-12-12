@@ -4,6 +4,7 @@
 // kiến thức (tiêu đề chương, đúng/sai, trích dẫn, vòng số liệu), vlog (tên địa điểm, tem ngày máy quay), bán hàng (sao đánh giá).
 // KHÔNG dùng ctx.shadowBlur / ctx.filter (chậm trên iPhone). Nội dung (số, chữ) luôn lấy từ lời người nói — ở đây chỉ vẽ.
 import {W, H, clamp, spring, roundRect, ICONS, fontStr, easeOut, easeInOut, easeOutBack, easeOutExpo, segE, glassCard, drawIco, accGrad, hotParts, countUp, checkMark, mixHex, lightColor, shText, shRect, shCircle, rnd, fitFont, star} from './render.js';
+import rough from 'roughjs';
 
 // [key, nhãn tiếng Việt, mặc định, ngành hợp] — gộp vào GFX của render.js
 export const PRO_GFX = [
@@ -24,7 +25,105 @@ export const PRO_GFX = [
   ['stat', 'Vòng số liệu', {label: '70%', sub: 'người mua lần đầu', x: 0.5, y: 0.22, dur: 3, color: '#2fd2ff'}, ['kienthuc', 'banhang', 'chung']],
   ['place', 'Tên địa điểm', {label: 'ĐÀ LẠT', sub: 'Lâm Đồng · Việt Nam', x: 0.5, y: 0.3, dur: 3.2, color: '#ffffff', font: 'bigshouldersdispla900'}, ['vlog', 'amthuc']],
   ['date', 'Tem ngày máy quay', {label: '', x: 0.94, y: 0.945, dur: 3, color: '#ff9a3c'}, ['vlog']],
+  // nét vẽ tay (Rough.js, MIT) — sinh hình 1 lần rồi nhớ lại, mỗi khung chỉ vẽ
+  ['rcircle', 'Khoanh tròn vẽ tay', {x: 0.5, y: 0.3, dur: 2.4, color: '#ffc61a'}, ['chung', 'kienthuc', 'banhang', 'bds', 'amthuc', 'vlog']],
+  ['runderline', 'Gạch chân vẽ tay', {x: 0.5, y: 0.3, dur: 2.4, color: '#ffc61a'}, ['chung', 'kienthuc', 'banhang', 'bds', 'amthuc', 'vlog']],
+  ['rbox', 'Khung phác thảo', {x: 0.5, y: 0.3, dur: 2.8, color: '#ffc61a'}, ['chung', 'kienthuc', 'banhang', 'bds', 'amthuc', 'vlog']],
+  ['rarrow', 'Mũi tên vẽ tay', {x: 0.5, y: 0.3, dur: 2.4, color: '#ffc61a'}, ['chung', 'kienthuc', 'banhang', 'bds', 'amthuc', 'vlog']],
 ];
+
+// ---------- Nét vẽ tay (Rough.js, MIT) ----------
+// Sinh hình 1 LẦN theo khoá (key + kích thước + màu + seed từ id) rồi nhớ lại — mỗi khung chỉ vẽ Path2D
+// với dash tiến dần 0→100% trong 0,45 s (nét "vẽ ra" đúng nhịp). KHÔNG dùng ctx.shadowBlur.
+let roughGen = null;
+const roughCache = new Map();
+function roughShapes(key, w, h, color, seed) {
+  const k0 = `${key}|${Math.round(w)}|${Math.round(h)}|${color}|${seed}`;
+  let c = roughCache.get(k0);
+  if (c) return c;
+  roughGen ||= rough.generator();
+  const opts = {seed, stroke: color, roughness: 1.6, bowing: 1.2, strokeWidth: Math.max(3.5, Math.min(w, h) * 0.05)};
+  let drawables;
+  if (key === 'rcircle') drawables = [roughGen.ellipse(0, 0, w, h * 0.82, opts)];
+  else if (key === 'runderline') drawables = [roughGen.line(-w / 2, h / 2, w / 2, h * 0.36, opts)];
+  else if (key === 'rbox') drawables = [roughGen.rectangle(-w / 2, -h / 2, w, h, opts)];
+  else {
+    // mũi tên: thân cong + 2 nét đầu mũi
+    drawables = [
+      roughGen.linearPath([[-w / 2, -h / 2], [w * 0.05, h * 0.02], [w / 2, h / 2]], {...opts, roughness: 1.2}),
+      roughGen.linearPath([[w / 2, h / 2], [w * 0.22, h * 0.42]], opts),
+      roughGen.linearPath([[w / 2, h / 2], [w * 0.42, h * 0.22]], opts),
+    ];
+  }
+  const paths = [];
+  for (const d of drawables)
+    for (const set of d.sets) {
+      if (set.type !== 'path') continue;
+      const p = new Path2D();
+      let len = 0;
+      let px = 0;
+      let py = 0;
+      for (const op of set.ops) {
+        if (op.op === 'move') {
+          p.moveTo(op.data[0], op.data[1]);
+          px = op.data[0];
+          py = op.data[1];
+        } else if (op.op === 'lineTo') {
+          p.lineTo(op.data[0], op.data[1]);
+          len += Math.hypot(op.data[0] - px, op.data[1] - py);
+          px = op.data[0];
+          py = op.data[1];
+        } else if (op.op === 'bcurveTo') {
+          const [x1, y1, x2, y2, x, y] = op.data;
+          p.bezierCurveTo(x1, y1, x2, y2, x, y);
+          let qx = px;
+          let qy = py;
+          for (let st = 1; st <= 8; st++) {
+            const tt = st / 8;
+            const mt = 1 - tt;
+            const bx = mt * mt * mt * px + 3 * mt * mt * tt * x1 + 3 * mt * tt * tt * x2 + tt * tt * tt * x;
+            const by = mt * mt * mt * py + 3 * mt * mt * tt * y1 + 3 * mt * tt * tt * y2 + tt * tt * tt * y;
+            len += Math.hypot(bx - qx, by - qy);
+            qx = bx;
+            qy = by;
+          }
+          px = x;
+          py = y;
+        }
+      }
+      paths.push({p, len: Math.max(20, len)});
+    }
+  c = {paths, lw: opts.strokeWidth};
+  if (roughCache.size > 200) roughCache.clear();
+  roughCache.set(k0, c);
+  return c;
+}
+function drawRough(ctx, it, t, boxes, out, c, sz, cx, cy) {
+  const b = Math.min(W, H);
+  const dims = {rcircle: [0.3, 0.24], runderline: [0.34, 0.07], rbox: [0.44, 0.2], rarrow: [0.3, 0.26]};
+  const [rw, rh] = dims[it.key];
+  const w = b * rw * sz;
+  const h = b * rh * sz;
+  const seed = [...String(it.id || it.key)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % 2147483647;
+  const d = roughShapes(it.key, w, h, c, seed);
+  const k = easeOut(t / 0.45);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalAlpha = out * clamp(t / 0.12);
+  ctx.lineWidth = d.lw;
+  for (const seg of d.paths) {
+    if (k >= 1) ctx.stroke(seg.p);
+    else {
+      ctx.setLineDash([seg.len * k, 1e6]);
+      ctx.stroke(seg.p);
+      ctx.setLineDash([]);
+    }
+  }
+  ctx.restore();
+  boxes.push({id: it.id, type: 'sticker', x: cx - w / 2, y: cy - h / 2, w, h});
+}
 
 const plainUp = (s) => String(s || '').toUpperCase();
 function wrapLines(ctx, text, maxW) {
@@ -121,6 +220,12 @@ export function gfxPro(ctx, it, t, boxes, u, c, out, sz, cx, cy) {
   const b = Math.min(W, H);
   const land = W > H;
   switch (it.key) {
+    case 'rcircle':
+    case 'runderline':
+    case 'rbox':
+    case 'rarrow':
+      drawRough(ctx, it, t, boxes, out, c, sz, cx, cy);
+      return true;
     case 'rec': {
       // khung ngắm máy quay: 4 góc, chấm đỏ REC nhấp nháy, đồng hồ chạy — “đang quay thật”
       const a = Math.min(clamp(t / 0.25), clamp((it.dur - t) / 0.25));
