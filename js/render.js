@@ -6,6 +6,7 @@ import {gfxPro, PRO_GFX} from './gfx-pro.js';
 import {FORMATS} from './templates.js';
 import {stickerImage, animFrame} from './library.js';
 import {FONT_LIB} from './font-list.js';
+import {gradeActive, gradeParams, applyGrade, combine, mixFix} from './grade.js';
 
 export let W = 1080;
 export let H = 1920;
@@ -2456,6 +2457,7 @@ export function drawFrame(ctx, p, T, frames, opt = {}) {
 
   // 2. cảnh phụ (12 kiểu chuyển cảnh vào, ra luôn mờ nhanh 0,25 s)
   let flash = 0;
+  let topB = null; // cảnh phụ đang hiện rõ nhất → trộn cân màu từng cảnh (grade.js)
   for (const b of activeBrolls(p, T)) {
     const t = T - b.start;
     const tr = b.trans || 'fade';
@@ -2476,6 +2478,7 @@ export function drawFrame(ctx, p, T, frames, opt = {}) {
     };
     ctx.save();
     let alpha = Math.min(inP, outP);
+    if (!topB || alpha >= topB.a) topB = {src: b.src, a: alpha};
     switch (tr) {
       case 'soft':
         ctx.globalAlpha = alpha;
@@ -2573,6 +2576,12 @@ export function drawFrame(ctx, p, T, frames, opt = {}) {
         paint(drift);
     }
     ctx.restore();
+  }
+  // CHỈNH MÀU CHUYÊN NGHIỆP (WebGL, grade.js): cân màu từng cảnh + look — dưới chữ
+  if (!opt.noGrade && gradeActive(p)) {
+    const mf = p.sources?.[p.main?.src]?.fix;
+    const bf = topB ? p.sources?.[topB.src]?.fix : null;
+    applyGrade(ctx, combine(gradeParams(p.grade), mixFix(mf, bf, topB ? clamp(topB.a) : 0)), !!opt.export);
   }
   // màu video + lớp phủ (áp lên cả video chính lẫn cảnh phụ, dưới chữ)
   applyLook(ctx, p.look, T);

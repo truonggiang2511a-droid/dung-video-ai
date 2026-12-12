@@ -145,7 +145,7 @@ export async function exportVideo(p, getBlob, {res = 1080, onProgress, signal} =
       if (mt) fr.matte = mt;
     }
     ctx.setTransform(w / W, 0, 0, h / H, 0, 0);
-    drawFrame(ctx, p, i / FPS, fr);
+    drawFrame(ctx, p, i / FPS, fr, {export: true}); // export: chỉnh màu luôn dùng WebGL (máy WebGL chạy phần mềm thì xem nhanh dùng bộ lọc canvas)
     await vs.add(i / FPS, 1 / FPS);
     if (i % 5 === 0) onProgress?.(i / N, 'Đang dựng khung hình');
   }

@@ -396,8 +396,83 @@ LUẬT BẮT BUỘC:
 Chỉ trả JSON, không giải thích thêm.`;
 }
 
+// ---------- TẠO TÀI NGUYÊN (giai đoạn 2, mode 'make'): AI vẽ chữ mẫu / icon SVG / hình minh hoạ SVG ----------
+// Máy chủ chỉ kẹp độ dài + kiểm dạng; LỌC SVG AN TOÀN làm ở máy khách (assets.js, DOMParser — chỉ giữ thẻ/thuộc tính cho phép).
+const MK_STYLES = '3d|flat|outline|stroke2|shadow|box|highlight|neon|gradient|tape|bubble';
+const MK_MOTIONS = 'pop|zoom|stamp|slide|rise|bounce|type|wave|flip|glitch|spread';
+const MK_SYS = {
+  text: `Bạn là nhà thiết kế chữ cho video ngắn tiếng Việt (TikTok/Reels). Thiết kế 1 CHỮ MẪU (cụm chữ 3 tầng) theo mô tả của khách. Trả DUY NHẤT JSON:
+{"name":"tên mẫu ≤ 24 ký tự","lead":"chữ dẫn nhỏ (có thể trống)","main":"CHỮ CHÍNH in hoa ≤ 18 ký tự","sign":"dòng ký tay nghiêng (có thể trống)","font":"khoá font","style":"${MK_STYLES}","motion":"${MK_MOTIONS}","color":"#rrggbb","size":0.8-1.4,"y":0.12-0.8,"icon":"house|pin|ruler|tag|doc|school|sofa|car|tree|star|bed|key|heart|fire|check|bulb|chat|thumb|clock|cart|gift|truck|food|coffee|book|chart|camera|plane|"}
+Chữ tiếng Việt có dấu đúng chính tả. Không bịa số liệu / giá nếu khách không đưa. Không số điện thoại.`,
+  icon: `Bạn vẽ ICON kiểu nét (như bộ Lucide) bằng SVG. Trả DUY NHẤT JSON {"name":"tên ngắn tiếng Việt","label":"nhãn tiếng Việt 1–3 từ","svg":"<svg ...>…</svg>"}.
+SVG bắt buộc: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">; CHỈ dùng thẻ path, circle, rect, line, polyline, polygon, ellipse, g; ≤ 12 hình; nét đơn giản, dễ nhận ra ở cỡ nhỏ; KHÔNG chữ, KHÔNG style, KHÔNG script, KHÔNG gradient, KHÔNG màu cố định (chỉ currentColor).`,
+  illus: `Bạn vẽ HÌNH MINH HOẠ PHẲNG (flat illustration, kiểu sticker) bằng SVG. Trả DUY NHẤT JSON {"name":"tên ngắn tiếng Việt","label":"nhãn tiếng Việt 1–3 từ","svg":"<svg ...>…</svg>","colors":["#rrggbb",…]}.
+SVG bắt buộc: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">; CHỈ dùng thẻ path, circle, rect, line, polyline, polygon, ellipse, g; ≤ 40 hình; ≤ 6 màu, màu ghi bằng thuộc tính fill / stroke dạng #rrggbb; nền trong suốt (không vẽ hình nền phủ kín khung); hình nằm giữa, chừa lề ~10; KHÔNG chữ, KHÔNG style, KHÔNG script, KHÔNG gradient, KHÔNG ảnh. Màu tươi, hợp video mạng xã hội; colors = các màu đã dùng.`,
+};
+function makePrompt(body) {
+  const kind = MK_SYS[body.kind] ? body.kind : 'icon';
+  let system = MK_SYS[kind];
+  if (kind === 'text') {
+    const fonts = (Array.isArray(body.fonts) ? body.fonts : []).slice(0, 60).map((x) => String(x).replace(/[^\w-]/g, '').slice(0, 30)).filter(Boolean);
+    if (fonts.length) system += `\nfont chọn 1 trong: ${fonts.join(', ')}.`;
+  }
+  if (body.genre) system += `\nThể loại video: ${String(body.genre).slice(0, 200)}.`;
+  const pal = (Array.isArray(body.palette) ? body.palette : []).filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 6);
+  let user = `Mô tả của khách: "${String(body.prompt || '').slice(0, 400)}"`;
+  if (pal.length) user += `\nBảng màu nên dùng: ${pal.join(', ')}.`;
+  if (body.svg && kind !== 'text') user += `\nĐÂY LÀ BẢN VẼ LẠI. SVG cũ:\n${String(body.svg).slice(0, 12000)}\nGiữ ý tưởng + bố cục chính, sửa đúng theo yêu cầu: "${String(body.change || body.prompt || '').slice(0, 300)}".`;
+  if (body.base && kind === 'text') user += `\nMẫu cũ (sửa theo yêu cầu): ${JSON.stringify(body.base).slice(0, 800)}`;
+  return {system, user, max: kind === 'illus' ? 3000 : kind === 'icon' ? 1200 : 600};
+}
+const MK_SVG_MAX = {icon: 6000, illus: 24000};
+function cleanMake(body, out) {
+  const kind = MK_SYS[body.kind] ? body.kind : 'icon';
+  const s = (x, n) => String(x ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+  if (kind === 'text') {
+    const num = (x, a, b, d) => (isFinite(+x) && x !== '' && x !== null ? Math.max(a, Math.min(b, +x)) : d);
+    return {kind, item: {name: s(out.name, 24), lead: s(out.lead, 30), main: s(out.main, 40) || 'CHỮ MẪU', sign: s(out.sign, 40), font: s(out.font, 30), style: s(out.style, 12), motion: s(out.motion, 12), color: /^#[0-9a-f]{6}$/i.test(out.color || '') ? out.color : '', size: num(out.size, 0.5, 1.8, 1), y: num(out.y, 0.08, 0.9, 0.2), icon: s(out.icon, 12)}};
+  }
+  const svg = String(out.svg || '').trim();
+  if (!/^<svg[\s>]/i.test(svg) || svg.length > MK_SVG_MAX[kind]) throw new Error(svg.length > MK_SVG_MAX[kind] ? 'AI vẽ hình quá phức tạp — thử mô tả đơn giản hơn' : 'AI không trả hình SVG');
+  return {kind, item: {name: s(out.name, 30), label: s(out.label || out.name, 30), svg, colors: (Array.isArray(out.colors) ? out.colors : []).filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 8)}};
+}
+
+// ---------- SKILL (9/12): khách gọi 1 skill → AI CHỈ làm trong phạm vi skill đó (app cũng tự lọc thao tác ngoài phạm vi) ----------
+const SKILL_RULES = {
+  mau: `SKILL ĐANG BẬT: CHỈNH MÀU CHUYÊN NGHIỆP. Bạn là thợ chỉnh màu (colorist). CHỈ dùng op "grade", "fix", "look" — KHÔNG thêm/sửa/xoá chữ, cảnh, zoom, âm thanh, phụ đề.
+- {"op":"grade","set":{"look","amt","exposure","contrast","highlights","shadows","temp","tint","sat","vib","fade"},"reset":false,"say":"1 câu ngắn"}: chỉnh màu cả video. Các số -1…1 (0 = giữ nguyên), CỘNG thêm lên look. exposure = phơi sáng (0,1 ≈ sáng hơn chút), contrast = tương phản, highlights âm = giữ vùng sáng / cửa sổ không cháy, shadows dương = mở vùng tối, temp dương = ấm / âm = mát, tint dương = hồng / âm = xanh lá, sat = bão hoà, vib = độ rực (giữ màu da), fade = đen phai kiểu film. look = 1 khoá trong project.grade_looks (hoặc "" = không look), amt 0–1 độ mạnh look. reset:true = bỏ hết chỉnh cũ rồi áp set. Muốn về màu gốc: {"op":"grade","reset":true,"set":{"on":false}}.
+- {"op":"fix","src","set":{"exposure","temp","tint","contrast"}} cân màu RIÊNG 1 cảnh (src = id nguồn trong project.grade_sources) để các cảnh đều nhau; set null = bỏ. project.grade_sources có đo ánh sáng / ám màu từng cảnh — cảnh ám vàng thì temp âm, ám xanh thì temp dương, tối thì exposure dương.
+- {"op":"look","set":{"vignette","grain","leak","bars"}} chỉ lớp phủ (tối 4 góc, hạt phim, loé sáng, viền điện ảnh), 0–1.
+Nguyên tắc thợ màu: chỉnh NHẸ TAY (thường |giá trị| ≤ 0,35); da người phải tự nhiên (đừng đẩy temp/tint/sat quá 0,3); BĐS ưu tiên sáng, trong, cửa sổ không cháy; ẩm thực ấm và rực; sản phẩm đúng màu thật. Khách nói "hơi" / "chút" thì 0,05–0,12. "reply" nói ngắn đã chỉnh gì, bằng lời dễ hiểu.`,
+  phude: `SKILL ĐANG BẬT: PHỤ ĐỀ. CHỈ dùng op "subs" và "spell" — KHÔNG đụng chữ nhấn, màu video, cảnh, âm thanh.
+- {"op":"subs","set":{"on","style","hl","color","size","y","font"}} style: karaoke|box|pop|clean; hl/color hex; size 0.6–1.6; y 0.5–0.9.
+- {"op":"spell","from","to"} sửa chữ chép sai trong lời (vd tên riêng, địa danh: "Nhà Sinh" → "Nhà Xinh"); from phải có NGUYÊN VĂN trong words.`,
+  chu: `SKILL ĐANG BẬT: CHỮ & TIÊU ĐỀ. CHỈ thêm/sửa/xoá mục trong list "texts" (op add list texts, update/remove id của texts) — KHÔNG đụng màu video, cảnh phụ, zoom, âm thanh, phụ đề, hình.`,
+  amthanh: `SKILL ĐANG BẬT: ÂM THANH. CHỈ thêm/sửa/xoá mục trong list "sfx" và op "music" — KHÔNG đụng hình, chữ, màu.`,
+  nhip: `SKILL ĐANG BẬT: NHỊP CẮT & ZOOM. CHỈ dùng op "cut", "uncut" ({"op":"uncut","a","b"} khôi phục đoạn đã cắt, giây NGUỒN), "split", "segfx", "cam" ({"op":"cam","v":"drift"|"strong"|null}) và thêm/sửa/xoá list "zooms" — KHÔNG đụng chữ, màu, âm thanh, cảnh phụ.`,
+  canh: `SKILL ĐANG BẬT: CẢNH PHỤ. CHỈ thêm/sửa/xoá list "broll" và đề xuất "gen" — KHÔNG đụng chữ, màu, âm thanh, zoom.`,
+  taonguyen: `SKILL ĐANG BẬT: TẠO TÀI NGUYÊN (giai đoạn 2). Khách nhờ TẠO chữ mẫu / icon / hình minh hoạ MỚI → dùng op "make" (app gọi AI vẽ rồi tự chèn); sửa thứ đã có → update/remove list "texts" hoặc "stickers". KHÔNG đụng màu video, cảnh phụ, zoom, âm thanh, phụ đề.
+- {"op":"make","kind":"text"|"icon"|"illus"|"uimg","prompt","start","dur","color"} kind: text = chữ mẫu (cụm chữ có font/kiểu/màu/chuyển động), icon = icon nét 1 màu, illus = hình minh hoạ vector phẳng nhiều màu, uimg = ẢNH minh hoạ bằng model ảnh (tốn tiền khoá OpenAI của khách — chỉ khi khách nói rõ "ảnh"). prompt = mô tả ngắn tiếng Việt đúng ý khách (vd "ngôi nhà mái đỏ có cây"); color = hex nếu khách nói màu (vd "màu cam" → "#ff8a1f"); start = giây đặt (mặc định giây đang xem project.T nếu có), dur 2–4 s. Mỗi lần ≤ 3 op make.
+- Sửa hình đã tạo (kind "svg"/"uimg" trong project.stickers): {"op":"update","id","set":{"color","size","motion","x","y","start","dur"}}.`,
+};
+// ---------- BỘ NÃO APP (9/12, giai đoạn 3): AI chat điều khiển cả app + trả lời câu hỏi + tự chọn skill ----------
+const APP_RULES = `
+
+ĐIỀU KHIỂN APP (project.app = trạng thái app lúc này: bảng đang mở, skill đang bật, khoá AI của khách, đã dựng/đã duyệt chưa, thời lượng, danh sách skills + lệnh gõ /):
+- {"op":"app","do":"open","pane":"media|script|video|chat|keys","tab":"video|skill|gen|text|emoji|anim|icon|gfx|sfx|fx|stock"} mở bảng: media = Kho (tab con: Video, Skill, Tạo bằng AI, Chữ mẫu, Hình, Emoji động, Icon, Đồ hoạ, Âm thanh, Hiệu ứng, Pixabay), script = Lời thoại, video = bảng Video (thể loại, khổ, nhịp cắt, mật độ chữ, phong cách), keys = Kết nối AI.
+- {"op":"app","do":"genre","key":"chung|bds|banhang|amthuc|kienthuc|vlog"} · {"op":"app","do":"format","key":"9:16|4:5|1:1|16:9"} · {"op":"app","do":"density","key":"it|vua|nhieu"} (mật độ chữ điểm nhấn) · {"op":"app","do":"pace","key":"natural|tight|snappy"} (nhịp cắt khoảng lặng: Tự nhiên / Gọn / Rất gọn) · {"op":"app","do":"stock","on":true|false} (AI tự lấy cảnh trám Pixabay).
+- {"op":"app","do":"seek","t":giây} · {"op":"app","do":"play"} · {"op":"app","do":"pause"} · {"op":"app","do":"select","id"} (chọn clip) · {"op":"app","do":"undo"}.
+- {"op":"app","do":"skill","key":"<key trong project.app.skills>"|null,"run":false} gọi / tắt skill (run:true = chạy việc mặc định của skill).
+- {"op":"app","do":"auto"} AI dựng (lại) cả video — app tự hỏi khách xác nhận nếu đã dựng · {"op":"app","do":"approve"} duyệt bản xem nhanh (app hỏi xác nhận) · {"op":"app","do":"export"} mở hộp Xuất video (KHÔNG tự xuất — khách tự bấm) · {"op":"app","do":"connect"} mở Kết nối AI · {"op":"app","do":"gen","kind":"image|video","prompt","dur"} mở Kho › Tạo bằng AI với mô tả điền sẵn.
+Đổi thể loại / khổ / nhịp / mật độ chỉ áp khi AI dựng lại → nhắc khách trong "reply" (có thể kèm {"op":"app","do":"auto"}).
+CÂU HỎI (khách hỏi về video / app, không nhờ sửa: "video dài bao nhiêu", "có mấy cảnh phụ", "làm sao xuất video", "skill nào chỉnh màu"…): ops RỖNG, trả lời đúng theo project + project.app trong "reply" (2–3 câu, chỉ rõ nút / lệnh cần bấm).
+TỰ CHỌN SKILL: khách KHÔNG gọi skill (project.app.skill rỗng) mà yêu cầu rõ ràng thuộc 1 skill (vd "video hơi tối" / "màu ấm hơn" → mau; "phụ đề to hơn" → phude) → thêm {"op":"app","do":"skill","key","auto":true} và CHỈ trả op trong phạm vi skill đó (nếu chưa biết cú pháp op của skill, chỉ trả op app này — app sẽ hỏi lại bạn kèm luật của skill); "reply" nói rõ đang dùng skill nào. Yêu cầu chung / nhiều việc thì sửa bình thường, không dùng auto.`;
+function skillRule(k) {
+  return SKILL_RULES[k] ? `\n\n${SKILL_RULES[k]}\nThao tác ngoài phạm vi skill sẽ bị app bỏ. Khách nhờ việc ngoài phạm vi → ops rỗng, "reply" nhắc khách tắt skill (bấm ✕ ở nhãn skill) để làm việc đó.` : '';
+}
 // ---------- Gọi AI hiểu lời: Claude (qua trạm Mỹ, có giới hạn) → không được thì AI miễn phí của Cloudflare ----------
 function buildPrompt(body) {
+  if (body.mode === 'make') return makePrompt(body);
   if (body.mode === 'ping') return {system: 'Trả đúng JSON này, không thêm gì khác: {"ok":true}', user: 'ok', max: 16};
   if (body.mode === 'highlight') {
     const lines = (Array.isArray(body.phrases) ? body.phrases : []).slice(0, 150).map(([s, t]) => `[${(+s).toFixed(1)}] ${String(t).slice(0, 200)}`).join('\n');
@@ -422,7 +497,7 @@ function buildPrompt(body) {
   const user = body.mode === 'plan'
     ? `Chế độ: plan (dựng từ đầu). Dự án:\n${proj}`
     : `Chế độ: edit. Khách nhờ: "${String(body.instruction || '').slice(0, 500)}"${body.target ? `\nMục khách đang chọn (target): ${body.target}` : ''}\nDự án:\n${proj}`;
-  return {system: systemPrompt(body.project), user, max: 4000};
+  return {system: systemPrompt(body.project) + (body.mode === 'edit' ? APP_RULES : '') + skillRule(body.skill), user, max: 4000};
 }
 async function ai(body, env, url, ip, claude, cf, bk) {
   const {system, user, max, count} = buildPrompt(body);
@@ -453,6 +528,7 @@ async function ai(body, env, url, ip, claude, cf, bk) {
     const arr = (x, n) => (Array.isArray(x) ? x.slice(0, n) : []);
     return {items: arr(out.items, count + 3), hook: String(out.hook || '').slice(0, 40), pack: String(out.pack || '').slice(0, 30), place: String(out.place || '').slice(0, 40), pics: arr(out.pics, 30), sfx: arr(out.sfx, 15), stock: arr(out.stock, 6), steps: arr(out.steps, 8), steps_title: String(out.steps_title || '').slice(0, 30), steps_kind: String(out.steps_kind || '').slice(0, 12), chapters: arr(out.chapters, 6), versus: out.versus && typeof out.versus === 'object' ? {start: +out.versus.start || 0, sai: String(out.versus.sai || '').slice(0, 60), dung: String(out.versus.dung || '').slice(0, 60)} : null, provider, fallback: note || undefined};
   }
+  if (body.mode === 'make') return {...cleanMake(body, out), provider, fallback: note || undefined};
   if (body.mode === 'clean') return {cut: (Array.isArray(out.cut) ? out.cut : []).slice(0, 40).map((x) => ({from: +x.from, to: +x.to, why: String(x.why || '').slice(0, 12), note: String(x.note || '').slice(0, 160)})).filter((x) => x.from >= 0 && x.to >= x.from), provider, fallback: note || undefined};
   if (body.mode === 'broll') return {broll: (Array.isArray(out.broll) ? out.broll : []).slice(0, 30).map((x) => ({i: +x.i, start: +x.start})).filter((x) => x.i >= 0 && x.start >= 0), provider, fallback: note || undefined};
   return {note: out.note || '', reply: out.reply || '', ops: Array.isArray(out.ops) ? out.ops.slice(0, 120) : [], provider, fallback: note || undefined};
@@ -743,12 +819,15 @@ async function gen(req, url, env) {
   if (url.pathname === '/api/gen/submit') {
     if (b.prov === 'openai') {
       const size = OPENAI_SIZES.includes(b.input?.size) ? b.input.size : '1024x1536';
-      const r = await relayFetch(env, 'https://api.openai.com/v1/images/generations', {method: 'POST', headers: {authorization: 'Bearer ' + key, 'content-type': 'application/json'}, body: JSON.stringify({model: /^[\w.-]{3,60}$/.test(b.model || '') ? b.model : 'gpt-image-2', prompt: String(b.input?.prompt || '').slice(0, 4000), size, quality: ['low', 'medium', 'high'].includes(b.input?.quality) ? b.input.quality : 'medium', n: 1, output_format: 'jpeg', output_compression: 90})});
+      // nền trong suốt (ảnh minh hoạ dán lên video, assets.js) → PNG; ảnh cảnh phụ → JPEG
+      const clear = b.input?.background === 'transparent';
+      const body = {model: /^[\w.-]{3,60}$/.test(b.model || '') ? b.model : 'gpt-image-2', prompt: String(b.input?.prompt || '').slice(0, 4000), size, quality: ['low', 'medium', 'high'].includes(b.input?.quality) ? b.input.quality : 'medium', n: 1, ...(clear ? {background: 'transparent', output_format: 'png'} : {output_format: 'jpeg', output_compression: 90})};
+      const r = await relayFetch(env, 'https://api.openai.com/v1/images/generations', {method: 'POST', headers: {authorization: 'Bearer ' + key, 'content-type': 'application/json'}, body: JSON.stringify(body)});
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return json({state: 'error', error: 'OpenAI: ' + errMsg(j, r.status)}, r.status === 401 ? 401 : 502);
       const b64 = j.data?.[0]?.b64_json;
       if (!b64) return json({state: 'error', error: 'OpenAI không trả ảnh'}, 502);
-      return json({state: 'done', b64, mime: 'image/jpeg'});
+      return json({state: 'done', b64, mime: clear ? 'image/png' : 'image/jpeg'});
     }
     if (b.prov !== 'fal') return json({error: 'Không biết hãng này'}, 400);
     const model = String(b.model || '');

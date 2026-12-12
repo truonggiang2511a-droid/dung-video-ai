@@ -182,6 +182,17 @@ export function applyOp(p, o) {
     case 'transcript':
       p.transcript = o.value;
       break;
+    // CHỈNH MÀU (skill Chỉnh màu, grade.js): set cộng dồn vào p.grade; reset = thay hẳn
+    case 'grade':
+      p.grade = o.reset ? {on: true, ...(o.set || {})} : Object.assign(p.grade || {on: true}, o.set || {});
+      break;
+    // cân màu từng cảnh: src.fix (null = bỏ)
+    case 'fix':
+      if (p.sources?.[o.src]) {
+        if (o.set) p.sources[o.src].fix = o.set;
+        else delete p.sources[o.src].fix;
+      }
+      break;
     default:
       console.warn('op lạ', o);
   }
@@ -248,6 +259,12 @@ export function describeOp(p, o) {
       return 'Chuyển cảnh tại chỗ cắt';
     case 'look':
       return o.set.filter ? 'Đổi màu video' : 'Chỉnh hiệu ứng toàn video';
+    case 'grade':
+      return o.say || (o.set?.look ? 'Phủ look màu' : 'Chỉnh màu video');
+    case 'transcript':
+      return o.say || 'Sửa chữ trong lời thoại';
+    case 'fix':
+      return o.say || `Cân màu cảnh “${p.sources?.[o.src]?.name || ''}”`;
     default:
       return '';
   }
