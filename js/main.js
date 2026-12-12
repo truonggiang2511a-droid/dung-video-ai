@@ -16,6 +16,8 @@ import {installCard, canExport} from './install.js';
 import {GENRES, FORMATS, genreOf, migrate, rememberChoice, lastChoice} from './templates.js';
 import {recipesFor, recipeOf, SKILL_NAMES} from './recipes.js';
 import {ui, applyUi, bindSplitters, openUiSettings} from './uiprefs.js';
+import {PROVIDERS, PROV, detectProvider, getKey, hasKey, setKey, delKey, mask, keyInfo, brain, setBrain, checkKey} from './keys.js';
+import {GEN_MODELS, GEN_MAP, GEN_DURS, modelsFor, canUse, defaultModel, estimate, usd, generate, canvasToDataUrl, genDur, imageModelForChain} from './gen.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -924,6 +926,10 @@ async function act(a, el) {
     case 'lib':
       ed.libTab = el.dataset.lib;
       return openPane('media');
+    case 'keys':
+      return openKeys();
+    case 'genGo':
+      return genGo();
     case 'pane':
       return openPane(el.dataset.pane2);
     case 'note':
@@ -1156,8 +1162,17 @@ async function sendAi(q, target, prefix = '', ctxLabel = '') {
     const r = await askAi(ed, prefix + q, target);
     const changed = ed.history.undo.length > before;
     $$('.msg-act [data-act="undoMsg"]').forEach((b) => (b.disabled = true));
-    typing.innerHTML = esc(r.reply) + (changed ? `<div class="msg-act"><span>${r.ops?.length || 1} thay đổi</span><button class="btn ghost xs" data-act="undoMsg">${icon(I.undo, 13)} Hoàn tác</button></div>` : '');
+    typing.innerHTML = esc(r.reply) + (changed ? `<div class="msg-act"><span>${r.ops?.length || 1} thay đổi</span><button class="btn ghost xs" data-act="undoMsg">${icon(I.undo, 13)} Hoàn tác</button></div>` : '') + genProposals(r.gens);
     toast(esc(r.reply), 6000);
+    // điện thoại không hiện khung chat → đưa đề xuất tạo cảnh của trợ lý vào Kho › Tạo bằng AI (khách xem giá rồi bấm Tạo)
+    if (r.gens?.length && !matchMedia('(min-width: 900px)').matches) {
+      const x = r.gens[0];
+      Object.assign(genState(), {kind: x.kind, prompt: x.prompt, D: x.D, start: 'text'});
+      ed.seek(x.at);
+      ed.libTab = 'gen';
+      openPane('media');
+      renderMedia();
+    }
   } catch (e) {
     typing.textContent = 'Lỗi: ' + e.message;
   }
@@ -1395,6 +1410,7 @@ function scriptRange() {
 // ---------- KHO: video của khách + kho hình / icon / âm thanh / chữ mẫu / hiệu ứng / font ----------
 const LIB_TABS = [
   ['video', 'Video'],
+  ['gen', '✦ Tạo bằng AI'],
   ['text', 'Chữ mẫu'],
   ['emoji', 'Hình'],
   ['anim', 'Emoji động'],
@@ -1453,6 +1469,11 @@ function renderMedia() {
     box.innerHTML = `${head}<p class="hint" style="margin:2px 0 10px">Đồ hoạ động vẽ ngay trong app — bấm để chèn tại đầu phát, rồi sửa chữ / màu / vị trí ở bảng Chỉnh sửa. Màu và font theo phong cách đang chọn.</p>
       ${kitGroups(GFX.map(([k, , , gs]) => [k, gs || GFX_GENRES[k] || ['chung']])).map(([g, ks]) => `<h5 class="kit-h">${kitLabel(g)}</h5><div class="gfx-grid">${ks.map((k) => `<button class="gfx-it" data-addgfx="${k}"><canvas width="120" height="${Math.round((120 * H) / W)}" data-gfxp="${k}"></canvas><small>${esc(GFX_MAP[k].label)}</small></button>`).join('')}</div>`).join('')}`;
     drawGfxThumbs();
+    return;
+  }
+  if (tab === 'gen') {
+    box.innerHTML = head + genPanel();
+    $('#genPrompt')?.addEventListener('input', (e) => (genState().prompt = e.target.value));
     return;
   }
   if (tab === 'stock') {
@@ -1809,12 +1830,13 @@ async function tagSource(srcId) {
   renderMedia();
   toast(v ? `Đã đặt nhãn “${esc(v)}” — bấm Dựng lại để AI xếp lại cảnh.` : 'Đã bỏ nhãn.');
 }
-function insertBroll(srcId) {
+function insertBroll(srcId, at, want) {
   const p = ed.p;
   const src = p.sources[srcId];
   if (!src || !p.main) return;
-  const dur = Math.min(3, src.duration);
-  const b = {id: uid('b'), src: src.id, start: Math.min(ed.player.T, Math.max(0, duration(p) - dur)), dur, in: Math.max(0, src.duration / 2 - dur / 2), trans: 'fade', locked: true};
+  // cảnh tạo bằng AI: đúng thời lượng khách chọn, lấy từ đầu cảnh
+  const dur = Math.min(want || (src.gen ? 4 : 3), src.duration);
+  const b = {id: uid('b'), src: src.id, start: Math.min(at ?? ed.player.T, Math.max(0, duration(p) - dur)), dur, in: src.gen || want ? 0 : Math.max(0, src.duration / 2 - dur / 2), trans: 'fade', locked: true};
   manual(() => p.broll.push(b), {lock: false});
   select({type: 'broll', id: b.id});
 }
@@ -2282,6 +2304,8 @@ async function boot() {
     },
   };
   bindSkills();
+  bindSlash();
+  renderKeysBtn();
   ed.cur.dockEl = () => (matchMedia('(max-width: 899px)').matches ? $('#status') : null);
   window.__dv = ed; // để kiểm thử (xem CLAUDE.md)
   window.__render = {drawFrame, TEXT_STYLES, TEXT_MOTIONS, setFormat};
@@ -2341,6 +2365,7 @@ async function boot() {
     }
     const ins = e.target.closest('[data-insert]');
     if (ins) insertBroll(ins.dataset.insert);
+    genClick(e);
     const stk = e.target.closest('[data-stock]');
     if (stk) insertStock(+stk.dataset.stock);
     const stt = e.target.closest('[data-stocktype]');
@@ -2455,6 +2480,11 @@ async function boot() {
   $('#chat').addEventListener('submit', (e) => {
     e.preventDefault();
     const q = $('#chatIn').value.trim();
+    if (q.startsWith('/')) {
+      $('#chatIn').value = '';
+      closeSlash();
+      if (slashCommand(q)) return;
+    }
     if (!q || !ed.p?.main) {
       if (!ed.p?.main) toast('Thêm video chính trước đã nhé.');
       return;
@@ -2561,3 +2591,367 @@ function undoRedo(dir) {
 }
 
 boot();
+
+// ================= KHOÁ API CỦA KHÁCH + TẠO CẢNH PHỤ BẰNG MODEL AI (9/12, Giang chốt) =================
+// Gõ /connect trong ô chat (hoặc nút “Kết nối AI”) → bảng dán khoá + hướng dẫn lấy khoá từng hãng.
+// Kho › “Tạo bằng AI”: mô tả + Ảnh / Video + thời lượng + model (giá ước tính) → tạo bằng khoá của khách → tự chèn làm cảnh phụ.
+const KEY_IC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7a4 4 0 1 1-3.9 4.9L3 20v-3l2-2h2v-2h2l1.1-1.1A4 4 0 0 1 15 7zM16 10h.01"/></svg>';
+function renderKeysBtn() {
+  const on = PROVIDERS.filter((x) => hasKey(x.key));
+  const l = $('#keysLbl');
+  if (l) l.textContent = on.length ? on.map((x) => x.name.split(' ')[0]).join(' · ') : 'Kết nối AI';
+  $('#btnKeys')?.classList.toggle('on', !!on.length);
+}
+function openKeys(msg = '') {
+  const d = $('#keysDlg');
+  const b = brain();
+  const row = (pv) => {
+    const k = getKey(pv.key);
+    return `<div class="kp${k ? ' on' : ''}">
+      <div class="kp-h"><b>${esc(pv.name)}</b><span class="kp-st">${k ? `✓ Đã kết nối · <code>${esc(mask(k))}</code>` : 'Chưa có khoá'}</span></div>
+      <small>${esc(pv.use)}</small>
+      <details${k ? '' : ''}><summary>Cách lấy khoá</summary><ol>${pv.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><a class="lnk" href="${pv.link}" target="_blank" rel="noopener">Mở trang lấy khoá ${esc(pv.name)} ↗</a></details>
+      ${k ? `<div class="kp-act"><button type="button" class="btn ghost xs" data-keycheck="${pv.key}">Kiểm tra</button><button type="button" class="btn ghost xs" data-keydel="${pv.key}">Xoá khoá</button></div>` : ''}
+    </div>`;
+  };
+  d.innerHTML = `<div class="dlg-card keys-card" role="dialog" aria-label="Kết nối AI của bạn">
+    <h3>${KEY_IC} Kết nối AI của bạn</h3>
+    <p class="hint">Dán khoá API để <b>tạo ảnh / video cảnh phụ</b> và dùng <b>trợ lý chat</b> bằng tài khoản của bạn. Khoá chỉ lưu trên máy này và chỉ gửi kèm lúc gọi model — app không lưu khoá trên máy chủ. Tiền trừ thẳng vào tài khoản của bạn ở hãng đó.</p>
+    <form id="keyForm" class="key-in" autocomplete="off">
+      <input class="inp" name="k" placeholder="Dán khoá vào đây: sk-…, sk-ant-…, AIza…, khoá fal…" spellcheck="false" autocapitalize="off">
+      <select class="inp" name="p" aria-label="Hãng"><option value="">Tự nhận hãng</option>${PROVIDERS.map((x) => `<option value="${x.key}">${esc(x.name)}</option>`).join('')}</select>
+      <button class="btn primary">Lưu khoá</button>
+    </form>
+    <p class="key-msg" id="keyMsg" aria-live="polite">${msg}</p>
+    <div class="kp-list">${PROVIDERS.map(row).join('')}</div>
+    <h5>Trợ lý chat dùng</h5>
+    <div class="seg kp-brain"><button type="button" class="${!b ? 'on' : ''}" data-brain="app">AI của app</button>${PROVIDERS.filter((x) => x.brain).map((x) => `<button type="button" class="${b === x.key ? 'on' : ''}" data-brain="${x.key}" ${hasKey(x.key) ? '' : 'disabled title="Chưa có khoá"'}>${esc(x.name.split(' ')[0])}</button>`).join('')}${b === 'custom' ? '<button type="button" class="on" disabled>Khoá ở Cài đặt</button>' : ''}</div>
+    <p class="hint">Trợ lý chat đọc dự án + kho hình của app để sửa video theo lời bạn, và đề xuất tạo cảnh bằng AI khi kho không có. Chọn ở đây cũng là mục “AI của tôi” trong Cài đặt.</p>
+    <div class="dlg-act"><button type="button" class="btn primary" data-close>Xong</button></div>
+  </div>`;
+  d.hidden = false;
+  const f = d.querySelector('#keyForm');
+  if (!msg) setTimeout(() => f.k.focus(), 50);
+  f.k.addEventListener('input', () => {
+    const pv = detectProvider(f.k.value);
+    if (pv && !f.p.value) $('#keyMsg').textContent = 'Nhận ra khoá ' + PROV[pv].name;
+  });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const k = f.k.value.trim();
+    const pv = f.p.value || detectProvider(k);
+    if (!k) return;
+    if (!pv) return ($('#keyMsg').textContent = 'Chưa nhận ra khoá của hãng nào — chọn hãng ở ô bên cạnh.');
+    $('#keyMsg').textContent = `Đang kiểm khoá ${PROV[pv].name}…`;
+    let r;
+    try {
+      r = await checkKey(pv, k);
+    } catch (err) {
+      r = {ok: null, error: 'Không kiểm được (mất mạng?)'};
+    }
+    if (r.ok === false) return ($('#keyMsg').textContent = `Khoá ${PROV[pv].name} không dùng được: ${r.error || ''}`);
+    setKey(pv, k, r.ok);
+    if (PROV[pv].brain && !brain()) setBrain(pv); // dán khoá chat đầu tiên → trợ lý dùng luôn AI của khách
+    renderKeysBtn();
+    if (ed.libTab === 'gen') renderMedia();
+    openKeys(r.ok ? `✓ Đã lưu khoá ${esc(PROV[pv].name)}.` : `Đã lưu khoá ${esc(PROV[pv].name)} (${esc(r.error || 'chưa kiểm được')}).`);
+  };
+  d.onclick = async (e) => {
+    if (e.target === d || e.target.closest('[data-close]')) d.hidden = true;
+    const del = e.target.closest('[data-keydel]');
+    if (del) {
+      delKey(del.dataset.keydel);
+      renderKeysBtn();
+      if (ed.libTab === 'gen') renderMedia();
+      openKeys(`Đã xoá khoá ${esc(PROV[del.dataset.keydel].name)} khỏi máy này.`);
+    }
+    const ck = e.target.closest('[data-keycheck]');
+    if (ck) {
+      $('#keyMsg').textContent = 'Đang kiểm…';
+      const r = await checkKey(ck.dataset.keycheck, getKey(ck.dataset.keycheck)).catch(() => ({ok: null, error: 'mất mạng?'}));
+      $('#keyMsg').textContent = r.ok ? `✓ Khoá ${PROV[ck.dataset.keycheck].name} dùng được.` : `Khoá ${PROV[ck.dataset.keycheck].name}: ${r.error || 'chưa kiểm được'}`;
+    }
+    const br = e.target.closest('[data-brain]');
+    if (br && !br.disabled) {
+      setBrain(br.dataset.brain);
+      for (const x of d.querySelectorAll('[data-brain]')) x.classList.toggle('on', x === br);
+    }
+  };
+}
+
+// ---- lệnh gạch chéo trong ô chat ----
+const SLASH = [
+  ['/connect', 'Kết nối AI của bạn — dán khoá API (fal.ai, OpenAI, Claude, Gemini)'],
+  ['/anh', 'Tạo ẢNH cảnh phụ bằng AI — gõ mô tả sau lệnh'],
+  ['/video', 'Tạo VIDEO cảnh phụ bằng AI — gõ mô tả sau lệnh'],
+];
+const slashUi = {open: false, hi: 0, items: []};
+function closeSlash() {
+  slashUi.open = false;
+  const b = $('#slashPop');
+  if (b) b.hidden = true;
+}
+function renderSlash(q) {
+  const box = $('#slashPop');
+  slashUi.items = SLASH.filter(([c]) => c.startsWith(q.toLowerCase()) || (q === '/ket' && c === '/connect'));
+  if (!slashUi.items.length) return closeSlash();
+  slashUi.open = true;
+  slashUi.hi = Math.min(slashUi.hi, slashUi.items.length - 1);
+  box.innerHTML = slashUi.items.map(([c, d], i) => `<button type="button" class="sk-it${i === slashUi.hi ? ' hi' : ''}" data-slash="${c}"><span class="sk-ic">/</span><span class="sk-tx"><b>${c}</b><small>${esc(d)}</small></span></button>`).join('');
+  box.hidden = false;
+}
+function useSlash(c) {
+  const inp = $('#chatIn');
+  closeSlash();
+  if (c === '/connect') {
+    inp.value = '';
+    return openKeys();
+  }
+  inp.value = c + ' ';
+  inp.focus();
+}
+function bindSlash() {
+  const inp = $('#chatIn');
+  const box = $('#slashPop');
+  box.addEventListener('pointerdown', (e) => e.preventDefault());
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-slash]');
+    if (b) useSlash(b.dataset.slash);
+  });
+  inp.addEventListener('input', () => {
+    const v = inp.value;
+    if (/^\/\S*$/.test(v)) renderSlash(v);
+    else closeSlash();
+  });
+  inp.addEventListener('keydown', (e) => {
+    if (!slashUi.open) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      slashUi.hi = (slashUi.hi + (e.key === 'ArrowDown' ? 1 : -1) + slashUi.items.length) % slashUi.items.length;
+      renderSlash(inp.value);
+    } else if ((e.key === 'Enter' || e.key === 'Tab') && slashUi.items.length && !/\s/.test(inp.value)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      useSlash(slashUi.items[slashUi.hi][0]);
+    } else if (e.key === 'Escape') closeSlash();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (slashUi.open && !e.target.closest('#slashPop,#chatIn')) closeSlash();
+  });
+}
+// trả true nếu là lệnh (đã xử lý)
+function slashCommand(q) {
+  const m = q.match(/^\/(\S+)\s*([\s\S]*)$/);
+  if (!m) return false;
+  const c = m[1].toLowerCase();
+  if (['connect', 'ket-noi', 'ketnoi', 'key', 'keys'].includes(c)) {
+    openKeys();
+    return true;
+  }
+  if (['anh', 'ảnh', 'image', 'video'].includes(c)) {
+    const g = genState();
+    g.kind = c === 'video' ? 'video' : 'image';
+    if (m[2]) g.prompt = m[2].trim();
+    ed.libTab = 'gen';
+    openPane('media');
+    renderMedia();
+    if (!ed.p?.main) toast('Thêm video chính trước, rồi bấm Tạo.');
+    else toast(m[2] ? 'Kiểm tra lại mô tả, thời lượng, model rồi bấm Tạo.' : 'Gõ mô tả cảnh muốn tạo.', 4000);
+    setTimeout(() => $('#genPrompt')?.focus(), 120);
+    return true;
+  }
+  toast('Lệnh chưa có. Gõ / để xem các lệnh.');
+  return true;
+}
+
+// ---- Kho › Tạo bằng AI ----
+const GEN_IDEAS = {
+  bds: ['Thành phố về đêm nhìn từ trên cao, đèn xe chạy, máy quay lia chậm', 'Gia đình trẻ cười vui trong công viên lúc hoàng hôn', 'Bàn tay ký hợp đồng, trao chìa khoá, ánh sáng ấm'],
+  banhang: ['Hộp quà mở ra, ánh sáng lấp lánh, nền pastel', 'Xe giao hàng chạy trên phố, chuyển động nhanh', 'Tay cầm điện thoại đặt hàng online, nền mờ'],
+  amthuc: ['Khói bốc lên từ nồi nước dùng, cận cảnh, ánh sáng ấm', 'Chợ quê buổi sáng, rau củ tươi, máy quay lướt chậm', 'Bàn ăn gia đình đông vui, ánh đèn vàng'],
+  kienthuc: ['Bóng đèn sáng lên trong bóng tối, ý tưởng mới', 'Đồng xu rơi vào heo đất, chuyển động chậm', 'Biểu đồ tăng trưởng 3D màu xanh, nền tối'],
+  vlog: ['Bình minh trên biển, sóng nhẹ, máy quay bay flycam', 'Phố cổ Hội An về đêm, đèn lồng lung linh', 'Ly cà phê sữa đá trên bàn gỗ, nắng sớm'],
+  chung: ['Thành phố về đêm nhìn từ trên cao', 'Đồng hồ cát chảy, ánh sáng điện ảnh', 'Bóng đèn sáng lên trong bóng tối'],
+};
+function genState() {
+  if (!ed.gen) ed.gen = {kind: 'video', prompt: '', start: 'text', D: 4, model: {}};
+  return ed.gen;
+}
+const genJobs = [];
+function genPanel() {
+  const g = genState();
+  const p = ed.p;
+  const ms = modelsFor(g.kind);
+  if (!g.model[g.kind] || !GEN_MAP[g.model[g.kind]]) g.model[g.kind] = defaultModel(g.kind);
+  const m = GEN_MAP[g.model[g.kind]];
+  const anyKey = hasKey('fal') || hasKey('openai');
+  const cost = estimate(m, g.D, g.start);
+  const ideas = GEN_IDEAS[p?.genre] || GEN_IDEAS.chung;
+  const keyChip = (k) => `<span class="gk${hasKey(k) ? ' on' : ''}">${hasKey(k) ? '✓' : '○'} ${esc(PROV[k].name.split(' ')[0])}</span>`;
+  const chainNote = m.kind === 'video' && !m.t2v && g.start === 'text' ? `<p class="hint gen-chain">Model này làm động từ ảnh: app tạo ảnh đầu bằng ${esc(GEN_MAP[imageModelForChain()].name)} trước rồi làm động (đã tính vào giá).</p>` : '';
+  const gd = genDur(m, g.D);
+  return `<div class="gen">
+    <div class="gen-keys">${keyChip('fal')}${keyChip('openai')}<button type="button" class="btn ghost xs" data-act="keys">${KEY_IC} ${anyKey ? 'Quản lý khoá' : 'Kết nối khoá'}</button></div>
+    ${anyKey ? '' : `<div class="gen-empty"><b>Dán khoá API của bạn để bắt đầu</b><span>Gõ <kbd>/connect</kbd> trong ô chat hoặc bấm nút bên dưới. Ảnh dùng khoá OpenAI (ChatGPT) hoặc fal.ai, video dùng khoá fal.ai.</span><button type="button" class="btn primary" data-act="keys">${KEY_IC} Kết nối AI của bạn</button></div>`}
+    <div class="seg gen-kind"><button type="button" class="${g.kind === 'image' ? 'on' : ''}" data-genkind="image">Ảnh</button><button type="button" class="${g.kind === 'video' ? 'on' : ''}" data-genkind="video">Video</button></div>
+    <label class="fl"><span>Mô tả cảnh muốn tạo</span><textarea id="genPrompt" class="inp" rows="3" maxlength="1200" placeholder="vd: ${esc(ideas[0])}">${esc(g.prompt)}</textarea></label>
+    <div class="chips gen-ideas">${ideas.map((x) => `<button type="button" class="chip-b" data-genidea="${esc(x)}">${esc(x.length > 34 ? x.slice(0, 33) + '…' : x)}</button>`).join('')}</div>
+    ${g.kind === 'video' ? `<div class="fl"><span>Bắt đầu từ</span><div class="seg"><button type="button" class="${g.start === 'text' ? 'on' : ''}" data-genstart="text">Chỉ mô tả</button><button type="button" class="${g.start === 'frame' ? 'on' : ''}" data-genstart="frame">Khung đang xem</button></div></div>` : ''}
+    <div class="fl"><span>Thời lượng cảnh phụ</span><div class="chips">${GEN_DURS.map((d) => `<button type="button" class="chip-b${g.D === d ? ' on' : ''}" data-gendur="${d}">${d} giây</button>`).join('')}</div></div>
+    ${m.kind === 'video' && gd !== g.D ? `<p class="hint gen-chain">${esc(m.name)} tạo ${gd} giây, app lấy ${g.D} giây đầu đặt lên timeline (kéo dài lại được).</p>` : ''}
+    <div class="fl"><span>Model</span><div class="gen-models">${ms.map((x) => `<button type="button" class="gm${x.id === m.id ? ' on' : ''}${canUse(x) ? '' : ' lock'}" data-genmodel="${x.id}"><b>${esc(x.name)}</b><small>${esc(x.note)}</small><em>${usd(estimate(x, g.D, g.start))}${canUse(x) ? '' : ` · cần khoá ${x.prov === 'fal' ? 'fal.ai' : 'OpenAI'}`}</em></button>`).join('')}</div></div>
+    ${chainNote}
+    <button type="button" class="btn primary wide gen-go" data-act="genGo" ${canUse(m) ? '' : 'disabled'}>✦ Tạo ${g.kind === 'image' ? 'ảnh' : 'video'} · ${usd(cost)}</button>
+    <p class="hint">Giá là ước tính, trừ vào tài khoản của bạn ở ${m.prov === 'fal' ? 'fal.ai' : 'OpenAI'}. Tạo xong tự chèn vào làn Cảnh phụ tại đầu phát (${fmt(ed.player?.T || 0)}).${['bds', 'banhang'].includes(p?.genre) ? ' <b>Chỉ tạo cảnh minh hoạ chung — không tạo căn nhà / sản phẩm đang bán (giả làm hàng thật là lừa khách).</b>' : ''}</p>
+    <div class="gen-jobs" id="genJobs">${genJobsHtml()}</div>
+  </div>`;
+}
+function genJobsHtml() {
+  const list = genJobs.filter((j) => j.pid === ed.p?.id);
+  if (!list.length) return '';
+  return `<h5>Cảnh đã tạo</h5>${list
+    .slice()
+    .reverse()
+    .map((j) => {
+      const src = j.srcId && ed.p.sources[j.srcId];
+      const th = src?.thumbs?.[0] ? `style="background-image:url(${src.thumbs[0]})"` : '';
+      const st = j.state === 'run' ? `<span class="gj-run"><i class="spin"></i>${esc(j.msg || 'Đang gửi…')}</span>` : j.state === 'err' ? `<span class="gj-err">${esc(j.err)}</span>` : '<span class="gj-ok">Đã chèn vào timeline</span>';
+      const btn = j.state === 'run' ? `<button type="button" class="tag" data-gencancel="${j.id}">Huỷ</button>` : j.state === 'err' ? `<button type="button" class="tag" data-genretry="${j.id}">Thử lại</button>` : src ? `<button type="button" class="tag" data-insert="${src.id}">+ Chèn lại</button>` : '';
+      return `<div class="mi gj"><i ${th}>${j.kind === 'image' ? '🖼' : '🎬'}</i><div><b>${esc(j.prompt.slice(0, 60))}</b><small>${esc(GEN_MAP[j.model]?.name || '')} · ${j.D} giây · ${usd(j.cost)}</small>${st}</div>${btn}</div>`;
+    })
+    .join('')}`;
+}
+function refreshGenJobs() {
+  const b = $('#genJobs');
+  if (b) b.innerHTML = genJobsHtml();
+}
+async function genGo(pre) {
+  const p = ed.p;
+  if (!p?.main) return toast('Thêm video chính trước đã nhé.');
+  const g = genState();
+  const kind = pre?.kind || g.kind;
+  const model = pre?.model || g.model[kind] || defaultModel(kind);
+  const m = GEN_MAP[model];
+  const prompt = (pre?.prompt ?? g.prompt ?? $('#genPrompt')?.value ?? '').trim();
+  if (!prompt) return toast('Gõ mô tả cảnh muốn tạo trước nhé.');
+  if (!canUse(m)) return openKeys(`Cần khoá ${m.prov === 'fal' ? 'fal.ai' : 'OpenAI'} để dùng ${esc(m.name)}.`);
+  const start = kind === 'video' ? pre?.start || g.start : 'text';
+  let frame = null;
+  if (start === 'frame') {
+    const fr = ed.player.snap?.();
+    const mm = fr?.main;
+    if (!mm?.img) return toast('Chưa lấy được khung đang xem — tua tới chỗ có hình rồi thử lại.');
+    frame = canvasToDataUrl(mm.img, mm.w || mm.img.width, mm.img.height || mm.h, 1280);
+  }
+  const D = pre?.D || g.D;
+  const job = {id: uid('gen'), pid: p.id, kind, model, prompt, D, at: pre?.at ?? ed.player.T, start, frame, format: p.format || '9:16', state: 'run', msg: 'Đang gửi…', cost: estimate(m, D, start)};
+  genJobs.push(job);
+  refreshGenJobs();
+  toast(`Đang tạo ${kind === 'image' ? 'ảnh' : 'video'} bằng ${esc(m.name)} — làm tiếp việc khác được, xong app tự chèn.`, 5000);
+  runGenJob(job);
+}
+async function runGenJob(job) {
+  const p = ed.p;
+  job.state = 'run';
+  job.err = '';
+  refreshGenJobs();
+  try {
+    const src = await generate(p, job, (msg) => {
+      job.msg = msg;
+      refreshGenJobs();
+    });
+    job.srcId = src.id;
+    job.state = 'ok';
+    if (ed.p === p) {
+      await ed.player.attach(p, ed.getBlob);
+      insertBroll(src.id, job.at, job.D);
+      toast(`Đã tạo xong và chèn ${job.kind === 'image' ? 'ảnh' : 'cảnh'} AI tại ${fmt(job.at)}.`);
+    } else store.saveProject(p).catch(() => {}); // khách đã đổi sang dự án khác: lưu cảnh vào dự án cũ (Kho › Video)
+  } catch (e) {
+    job.state = 'err';
+    job.err = e.message || String(e);
+    toast(esc(job.err), 7000);
+  }
+  refreshGenJobs();
+}
+function genClick(e) {
+  const k = e.target.closest('[data-genkind]');
+  const g = genState();
+  if (k) {
+    g.kind = k.dataset.genkind;
+    return renderMedia();
+  }
+  const s = e.target.closest('[data-genstart]');
+  if (s) {
+    g.start = s.dataset.genstart;
+    return renderMedia();
+  }
+  const d = e.target.closest('[data-gendur]');
+  if (d) {
+    g.D = +d.dataset.gendur;
+    return renderMedia();
+  }
+  const mo = e.target.closest('[data-genmodel]');
+  if (mo) {
+    g.model[g.kind] = mo.dataset.genmodel;
+    if (!canUse(GEN_MAP[mo.dataset.genmodel])) toast(`Model này cần khoá ${GEN_MAP[mo.dataset.genmodel].prov === 'fal' ? 'fal.ai' : 'OpenAI'} — gõ /connect để dán.`);
+    return renderMedia();
+  }
+  const id = e.target.closest('[data-genidea]');
+  if (id) {
+    g.prompt = id.dataset.genidea;
+    const t = $('#genPrompt');
+    if (t) t.value = g.prompt;
+    return;
+  }
+  const c = e.target.closest('[data-gencancel]');
+  if (c) {
+    const j = genJobs.find((x) => x.id === c.dataset.gencancel);
+    if (j) j.cancel = true;
+    return;
+  }
+  const r = e.target.closest('[data-genretry]');
+  if (r) {
+    const j = genJobs.find((x) => x.id === r.dataset.genretry);
+    if (j) {
+      j.cancel = false;
+      runGenJob(j);
+    }
+    return;
+  }
+  const pr = e.target.closest('[data-genprop]');
+  if (pr) {
+    const x = genProps.get(pr.dataset.genprop);
+    if (x) {
+      pr.disabled = true;
+      pr.textContent = 'Đã gửi tạo';
+      genGo(x);
+    }
+    return;
+  }
+  const pe = e.target.closest('[data-genedit]');
+  if (pe) {
+    const x = genProps.get(pe.dataset.genedit);
+    if (x) {
+      Object.assign(g, {kind: x.kind, prompt: x.prompt, D: x.D});
+      ed.libTab = 'gen';
+      openPane('media');
+      renderMedia();
+    }
+  }
+}
+// đề xuất tạo cảnh do trợ lý chat trả (op gen) — khách bấm mới tạo (tốn tiền khoá của khách)
+const genProps = new Map();
+function genProposals(gens) {
+  if (!gens?.length) return '';
+  return gens
+    .map((x) => {
+      const id = uid('gp');
+      const model = defaultModel(x.kind);
+      genProps.set(id, {...x, model, start: 'text'});
+      const m = GEN_MAP[model];
+      const ok = canUse(m);
+      return `<div class="gen-prop"><small>Đề xuất tạo ${x.kind === 'image' ? 'ảnh' : 'video'} ${x.D} giây tại ${fmt(x.at)} · ${esc(m.name)}</small><p>${esc(x.prompt)}</p><div class="msg-act">${ok ? `<button type="button" class="btn primary xs" data-genprop="${id}">✦ Tạo · ${usd(estimate(m, x.D, 'text'))}</button>` : `<button type="button" class="btn primary xs" data-act="keys">Kết nối khoá để tạo</button>`}<button type="button" class="btn ghost xs" data-genedit="${id}">Sửa trước khi tạo</button></div></div>`;
+    })
+    .join('');
+}

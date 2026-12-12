@@ -12,6 +12,7 @@ import {stockSearch, stockImport, stockAllowed, stockWant} from './stock.js';
 import {ensureFont} from './fonts.js';
 import {avoidFaces} from './faces.js';
 import {byokCfg, byokReady} from './byok.js';
+import {hasKey} from './keys.js';
 
 // ---------- Gọi máy chủ ----------
 let health = null;
@@ -907,6 +908,9 @@ function compact(p) {
     subs: p.subs,
     cta: p.cta,
     music: p.music ? {vol: p.music.vol} : null,
+    // KHO của app (AI dùng op "find" để lấy hình theo nghĩa) + khách có khoá tạo bằng model không (op "gen")
+    kho: {emoji: 'Fluent phẳng 1.591', emoji3: 'Fluent nổi 3D 1.312', anim: 'emoji động Noto 604', icon: 'Lucide + BĐS 2.158', 'icon-tb': 'Tabler 4.692', 'icon-ph': 'Phosphor 1.525', sfx: 'âm thanh tự tổng hợp', gfx: 'đồ hoạ động tự vẽ'},
+    gen: {image: hasKey('openai') || hasKey('fal'), video: hasKey('fal')},
   };
 }
 
@@ -1800,23 +1804,56 @@ export async function askAi(ed, text, target) {
   const {p} = ed;
   const h = await aiHealth();
   let res = null;
+  let gens = [];
   if (h.ai) {
     try {
       const r = await api('ai', {mode: 'edit', instruction: text, target: target || null, project: compact(p)});
-      res = {reply: r.reply || 'Đã sửa.', ops: sanitizeOps(p, r.ops, target)};
+      const raw = Array.isArray(r.ops) ? r.ops : [];
+      gens = genOps(p, raw);
+      res = {reply: r.reply || 'Đã sửa.', ops: [...sanitizeOps(p, raw, target), ...(await findOps(p, raw))], provider: r.provider};
     } catch (e) {
       res = null;
     }
   }
   // AI không ra thao tác nào dùng được → thử bộ hiểu lệnh trên máy; vẫn không có thì giữ câu trả lời của AI (vd khách hỏi, không nhờ sửa)
-  if (!res || !res.ops.length) {
+  if (!res || (!res.ops.length && !gens.length)) {
     const loc = localCommand(p, text, target);
     if (!res || loc.ops.length) res = loc;
   }
+  res.gens = gens;
   if (res.ops.length) {
     ed.history.push(p);
     await animateOps(ed, res.ops);
     ed.changed(true);
   }
   return res;
+}
+
+// AI LẤY HÌNH TỪ KHO THEO NGHĨA (op find): AI tả bằng tiếng Việt → tìm trong mục lục kho (nhãn tiếng Việt) → chèn hình khớp nhất
+const FIND_KINDS = ['emoji', 'emoji3', 'anim', 'icon', 'icon-tb', 'icon-ph'];
+async function findOps(p, ops) {
+  const out = [];
+  const D = duration(p);
+  for (const o of ops) {
+    if (o?.op !== 'find' || !o.q) continue;
+    const kind = FIND_KINDS.includes(o.kind) ? o.kind : 'emoji';
+    let hit = (await searchLib(kind, String(o.q).slice(0, 40), -1, 1))[0];
+    if (!hit && kind !== 'emoji') hit = (await searchLib('emoji', String(o.q).slice(0, 40), -1, 1))[0];
+    if (!hit) continue;
+    const sk = kind === 'anim' ? 'anim' : kind.startsWith('icon') ? 'icon' : 'emoji';
+    const start = clamp(+o.start || 0, 0, Math.max(0, D - 1));
+    const it = {id: uid('s'), kind: sk, key: hit.key, label: hit.label, start, dur: clamp(+o.dur || 2.5, 1, 6), x: clamp(+o.x || 0.78, 0.1, 0.9), y: clamp(+o.y || 0.4, 0.1, 0.9), size: 1, motion: sk === 'icon' ? 'pop' : 'bounce', locked: false};
+    if (sk === 'icon') it.color = String(hit.key).startsWith('bds-') ? '#ff6a3d' : '#2f8cff';
+    out.push({op: 'add', list: 'stickers', item: it});
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+// AI ĐỀ XUẤT TẠO CẢNH BẰNG MODEL (op gen): KHÔNG tự chạy — main.js hiện thẻ cho khách bấm Tạo (tốn tiền khoá của khách)
+function genOps(p, ops) {
+  const D = duration(p);
+  return ops
+    .filter((o) => o?.op === 'gen' && o.prompt)
+    .slice(0, 3)
+    .map((o) => ({kind: o.kind === 'video' ? 'video' : 'image', prompt: String(o.prompt).slice(0, 1200), D: clamp(Math.round(+o.dur || 4), 2, 10), at: clamp(+o.start || 0, 0, Math.max(0, D - 2))}));
 }
