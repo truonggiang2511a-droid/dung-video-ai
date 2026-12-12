@@ -259,6 +259,47 @@ LUẬT BẮT BUỘC:
 Chỉ trả JSON, không giải thích thêm.`;
 }
 
+// ---------- TẠO TÀI NGUYÊN (giai đoạn 2, mode 'make'): AI vẽ chữ mẫu / icon SVG / hình minh hoạ SVG ----------
+// Máy chủ chỉ kẹp độ dài + kiểm dạng; LỌC SVG AN TOÀN làm ở máy khách (assets.js, DOMParser — chỉ giữ thẻ/thuộc tính cho phép).
+const MK_STYLES = '3d|flat|outline|stroke2|shadow|box|highlight|neon|gradient|tape|bubble';
+const MK_MOTIONS = 'pop|zoom|stamp|slide|rise|bounce|type|wave|flip|glitch|spread';
+const MK_SYS = {
+  text: `Bạn là nhà thiết kế chữ cho video ngắn tiếng Việt (TikTok/Reels). Thiết kế 1 CHỮ MẪU (cụm chữ 3 tầng) theo mô tả của khách. Trả DUY NHẤT JSON:
+{"name":"tên mẫu ≤ 24 ký tự","lead":"chữ dẫn nhỏ (có thể trống)","main":"CHỮ CHÍNH in hoa ≤ 18 ký tự","sign":"dòng ký tay nghiêng (có thể trống)","font":"khoá font","style":"${MK_STYLES}","motion":"${MK_MOTIONS}","color":"#rrggbb","size":0.8-1.4,"y":0.12-0.8,"icon":"house|pin|ruler|tag|doc|school|sofa|car|tree|star|bed|key|heart|fire|check|bulb|chat|thumb|clock|cart|gift|truck|food|coffee|book|chart|camera|plane|"}
+Chữ tiếng Việt có dấu đúng chính tả. Không bịa số liệu / giá nếu khách không đưa. Không số điện thoại.`,
+  icon: `Bạn vẽ ICON kiểu nét (như bộ Lucide) bằng SVG. Trả DUY NHẤT JSON {"name":"tên ngắn tiếng Việt","label":"nhãn tiếng Việt 1–3 từ","svg":"<svg ...>…</svg>"}.
+SVG bắt buộc: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">; CHỈ dùng thẻ path, circle, rect, line, polyline, polygon, ellipse, g; ≤ 12 hình; nét đơn giản, dễ nhận ra ở cỡ nhỏ; KHÔNG chữ, KHÔNG style, KHÔNG script, KHÔNG gradient, KHÔNG màu cố định (chỉ currentColor).`,
+  illus: `Bạn vẽ HÌNH MINH HOẠ PHẲNG (flat illustration, kiểu sticker) bằng SVG. Trả DUY NHẤT JSON {"name":"tên ngắn tiếng Việt","label":"nhãn tiếng Việt 1–3 từ","svg":"<svg ...>…</svg>","colors":["#rrggbb",…]}.
+SVG bắt buộc: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">; CHỈ dùng thẻ path, circle, rect, line, polyline, polygon, ellipse, g; ≤ 40 hình; ≤ 6 màu, màu ghi bằng thuộc tính fill / stroke dạng #rrggbb; nền trong suốt (không vẽ hình nền phủ kín khung); hình nằm giữa, chừa lề ~10; KHÔNG chữ, KHÔNG style, KHÔNG script, KHÔNG gradient, KHÔNG ảnh. Màu tươi, hợp video mạng xã hội; colors = các màu đã dùng.`,
+};
+function makePrompt(body) {
+  const kind = MK_SYS[body.kind] ? body.kind : 'icon';
+  let system = MK_SYS[kind];
+  if (kind === 'text') {
+    const fonts = (Array.isArray(body.fonts) ? body.fonts : []).slice(0, 60).map((x) => String(x).replace(/[^\w-]/g, '').slice(0, 30)).filter(Boolean);
+    if (fonts.length) system += `\nfont chọn 1 trong: ${fonts.join(', ')}.`;
+  }
+  if (body.genre) system += `\nThể loại video: ${String(body.genre).slice(0, 200)}.`;
+  const pal = (Array.isArray(body.palette) ? body.palette : []).filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 6);
+  let user = `Mô tả của khách: "${String(body.prompt || '').slice(0, 400)}"`;
+  if (pal.length) user += `\nBảng màu nên dùng: ${pal.join(', ')}.`;
+  if (body.svg && kind !== 'text') user += `\nĐÂY LÀ BẢN VẼ LẠI. SVG cũ:\n${String(body.svg).slice(0, 12000)}\nGiữ ý tưởng + bố cục chính, sửa đúng theo yêu cầu: "${String(body.change || body.prompt || '').slice(0, 300)}".`;
+  if (body.base && kind === 'text') user += `\nMẫu cũ (sửa theo yêu cầu): ${JSON.stringify(body.base).slice(0, 800)}`;
+  return {system, user, max: kind === 'illus' ? 3000 : kind === 'icon' ? 1200 : 600};
+}
+const MK_SVG_MAX = {icon: 6000, illus: 24000};
+function cleanMake(body, out) {
+  const kind = MK_SYS[body.kind] ? body.kind : 'icon';
+  const s = (x, n) => String(x ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+  if (kind === 'text') {
+    const num = (x, a, b, d) => (isFinite(+x) && x !== '' && x !== null ? Math.max(a, Math.min(b, +x)) : d);
+    return {kind, item: {name: s(out.name, 24), lead: s(out.lead, 30), main: s(out.main, 40) || 'CHỮ MẪU', sign: s(out.sign, 40), font: s(out.font, 30), style: s(out.style, 12), motion: s(out.motion, 12), color: /^#[0-9a-f]{6}$/i.test(out.color || '') ? out.color : '', size: num(out.size, 0.5, 1.8, 1), y: num(out.y, 0.08, 0.9, 0.2), icon: s(out.icon, 12)}};
+  }
+  const svg = String(out.svg || '').trim();
+  if (!/^<svg[\s>]/i.test(svg) || svg.length > MK_SVG_MAX[kind]) throw new Error(svg.length > MK_SVG_MAX[kind] ? 'AI vẽ hình quá phức tạp — thử mô tả đơn giản hơn' : 'AI không trả hình SVG');
+  return {kind, item: {name: s(out.name, 30), label: s(out.label || out.name, 30), svg, colors: (Array.isArray(out.colors) ? out.colors : []).filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 8)}};
+}
+
 // ---------- SKILL (9/12): khách gọi 1 skill → AI CHỈ làm trong phạm vi skill đó (app cũng tự lọc thao tác ngoài phạm vi) ----------
 const SKILL_RULES = {
   mau: `SKILL ĐANG BẬT: CHỈNH MÀU CHUYÊN NGHIỆP. Bạn là thợ chỉnh màu (colorist). CHỈ dùng op "grade", "fix", "look" — KHÔNG thêm/sửa/xoá chữ, cảnh, zoom, âm thanh, phụ đề.
@@ -273,12 +314,16 @@ Nguyên tắc thợ màu: chỉnh NHẸ TAY (thường |giá trị| ≤ 0,35); d
   amthanh: `SKILL ĐANG BẬT: ÂM THANH. CHỈ thêm/sửa/xoá mục trong list "sfx" và op "music" — KHÔNG đụng hình, chữ, màu.`,
   nhip: `SKILL ĐANG BẬT: NHỊP CẮT & ZOOM. CHỈ dùng op "cut", "uncut" ({"op":"uncut","a","b"} khôi phục đoạn đã cắt, giây NGUỒN), "split", "segfx", "cam" ({"op":"cam","v":"drift"|"strong"|null}) và thêm/sửa/xoá list "zooms" — KHÔNG đụng chữ, màu, âm thanh, cảnh phụ.`,
   canh: `SKILL ĐANG BẬT: CẢNH PHỤ. CHỈ thêm/sửa/xoá list "broll" và đề xuất "gen" — KHÔNG đụng chữ, màu, âm thanh, zoom.`,
+  taonguyen: `SKILL ĐANG BẬT: TẠO TÀI NGUYÊN (giai đoạn 2). Khách nhờ TẠO chữ mẫu / icon / hình minh hoạ MỚI → dùng op "make" (app gọi AI vẽ rồi tự chèn); sửa thứ đã có → update/remove list "texts" hoặc "stickers". KHÔNG đụng màu video, cảnh phụ, zoom, âm thanh, phụ đề.
+- {"op":"make","kind":"text"|"icon"|"illus"|"uimg","prompt","start","dur","color"} kind: text = chữ mẫu (cụm chữ có font/kiểu/màu/chuyển động), icon = icon nét 1 màu, illus = hình minh hoạ vector phẳng nhiều màu, uimg = ẢNH minh hoạ bằng model ảnh (tốn tiền khoá OpenAI của khách — chỉ khi khách nói rõ "ảnh"). prompt = mô tả ngắn tiếng Việt đúng ý khách (vd "ngôi nhà mái đỏ có cây"); color = hex nếu khách nói màu (vd "màu cam" → "#ff8a1f"); start = giây đặt (mặc định giây đang xem project.T nếu có), dur 2–4 s. Mỗi lần ≤ 3 op make.
+- Sửa hình đã tạo (kind "svg"/"uimg" trong project.stickers): {"op":"update","id","set":{"color","size","motion","x","y","start","dur"}}.`,
 };
 function skillRule(k) {
   return SKILL_RULES[k] ? `\n\n${SKILL_RULES[k]}\nThao tác ngoài phạm vi skill sẽ bị app bỏ. Khách nhờ việc ngoài phạm vi → ops rỗng, "reply" nhắc khách tắt skill (bấm ✕ ở nhãn skill) để làm việc đó.` : '';
 }
 // ---------- Gọi AI hiểu lời: Claude (qua trạm Mỹ, có giới hạn) → không được thì AI miễn phí của Cloudflare ----------
 function buildPrompt(body) {
+  if (body.mode === 'make') return makePrompt(body);
   if (body.mode === 'highlight') {
     const lines = (Array.isArray(body.phrases) ? body.phrases : []).slice(0, 150).map(([s, t]) => `[${(+s).toFixed(1)}] ${String(t).slice(0, 200)}`).join('\n');
     const count = Math.max(1, Math.min(20, +body.count || 5));
@@ -338,6 +383,7 @@ async function ai(body, env, url, ip, claude, cf, ub) {
     const arr = (x, n) => (Array.isArray(x) ? x.slice(0, n) : []);
     return {items: arr(out.items, count + 3), hook: String(out.hook || '').slice(0, 40), pack: String(out.pack || '').slice(0, 30), place: String(out.place || '').slice(0, 40), pics: arr(out.pics, 30), sfx: arr(out.sfx, 15), stock: arr(out.stock, 6), steps: arr(out.steps, 8), steps_title: String(out.steps_title || '').slice(0, 30), steps_kind: String(out.steps_kind || '').slice(0, 12), chapters: arr(out.chapters, 6), versus: out.versus && typeof out.versus === 'object' ? {start: +out.versus.start || 0, sai: String(out.versus.sai || '').slice(0, 60), dung: String(out.versus.dung || '').slice(0, 60)} : null, provider, fallback: note || undefined};
   }
+  if (body.mode === 'make') return {...cleanMake(body, out), provider, fallback: note || undefined};
   if (body.mode === 'clean') return {cut: (Array.isArray(out.cut) ? out.cut : []).slice(0, 40).map((x) => ({from: +x.from, to: +x.to, why: String(x.why || '').slice(0, 12), note: String(x.note || '').slice(0, 160)})).filter((x) => x.from >= 0 && x.to >= x.from), provider, fallback: note || undefined};
   if (body.mode === 'broll') return {broll: (Array.isArray(out.broll) ? out.broll : []).slice(0, 30).map((x) => ({i: +x.i, start: +x.start})).filter((x) => x.i >= 0 && x.start >= 0), provider, fallback: note || undefined};
   return {note: out.note || '', reply: out.reply || '', ops: Array.isArray(out.ops) ? out.ops.slice(0, 120) : [], provider, fallback: note || undefined};
@@ -657,12 +703,15 @@ async function gen(req, url, env) {
   if (url.pathname === '/api/gen/submit') {
     if (b.prov === 'openai') {
       const size = OPENAI_SIZES.includes(b.input?.size) ? b.input.size : '1024x1536';
-      const r = await relayFetch(env, 'https://api.openai.com/v1/images/generations', {method: 'POST', headers: {authorization: 'Bearer ' + key, 'content-type': 'application/json'}, body: JSON.stringify({model: /^[\w.-]{3,60}$/.test(b.model || '') ? b.model : 'gpt-image-2', prompt: String(b.input?.prompt || '').slice(0, 4000), size, quality: ['low', 'medium', 'high'].includes(b.input?.quality) ? b.input.quality : 'medium', n: 1, output_format: 'jpeg', output_compression: 90})});
+      // nền trong suốt (ảnh minh hoạ dán lên video, assets.js) → PNG; ảnh cảnh phụ → JPEG
+      const clear = b.input?.background === 'transparent';
+      const body = {model: /^[\w.-]{3,60}$/.test(b.model || '') ? b.model : 'gpt-image-2', prompt: String(b.input?.prompt || '').slice(0, 4000), size, quality: ['low', 'medium', 'high'].includes(b.input?.quality) ? b.input.quality : 'medium', n: 1, ...(clear ? {background: 'transparent', output_format: 'png'} : {output_format: 'jpeg', output_compression: 90})};
+      const r = await relayFetch(env, 'https://api.openai.com/v1/images/generations', {method: 'POST', headers: {authorization: 'Bearer ' + key, 'content-type': 'application/json'}, body: JSON.stringify(body)});
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return json({state: 'error', error: 'OpenAI: ' + errMsg(j, r.status)}, r.status === 401 ? 401 : 502);
       const b64 = j.data?.[0]?.b64_json;
       if (!b64) return json({state: 'error', error: 'OpenAI không trả ảnh'}, 502);
-      return json({state: 'done', b64, mime: 'image/jpeg'});
+      return json({state: 'done', b64, mime: clear ? 'image/png' : 'image/jpeg'});
     }
     if (b.prov !== 'fal') return json({error: 'Không biết hãng này'}, 400);
     const model = String(b.model || '');

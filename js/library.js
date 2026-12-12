@@ -1,5 +1,6 @@
 // KHO TÀI NGUYÊN: hình minh hoạ (Fluent Emoji, MIT), icon động (Lucide, ISC), SFX (tự tổng hợp, sfx.js).
 // File hình nằm ở site/lib/e/*.svg và site/lib/i/*.svg (tạo bằng tools/build-lib.mjs) — chỉ tải hình nào đang dùng.
+import {isAssetSticker, assetImage, preloadAsset, onAssetLoad} from './asset-core.js';
 const norm = (s) => plain(s).replace(/[^a-z0-9]+/g, ' ').trim();
 // giữ dấu tiếng Việt (để gõ “nhà” không ra “nhân viên”)
 const normV = (s) => String(s || '').toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -37,6 +38,7 @@ const imgs = new Map();
 let onLoad = null;
 export function onStickerLoad(fn) {
   onLoad = fn;
+  onAssetLoad(fn);
 }
 function key(it) {
   return it.kind === 'icon' ? `i:${it.key}` : it.kind === 'animthumb' ? `a:${it.key}` : `e:${it.key}`;
@@ -68,11 +70,13 @@ function load(it) {
   return rec;
 }
 // trả ảnh đã tải (hoặc null và bắt đầu tải — khung sau sẽ có)
+// svg / uimg = tài nguyên AI tạo (asset-core.js): ảnh đệm dựng lại khi đổi màu
 export function stickerImage(it) {
+  if (isAssetSticker(it)) return assetImage(it);
   return load(it).img;
 }
 export async function preloadStickers(p) {
-  await Promise.all((p.stickers || []).filter((s) => s.kind !== 'gfx').map((s) => (s.kind === 'anim' ? loadAnim(s) : load(s).p)));
+  await Promise.all((p.stickers || []).filter((s) => s.kind !== 'gfx').map((s) => (isAssetSticker(s) ? preloadAsset(s) : s.kind === 'anim' ? loadAnim(s) : load(s).p)));
 }
 
 // ---------- EMOJI ĐỘNG (Noto Emoji Animation, Google, CC BY 4.0 — ghi công trong kho + GIAY-PHEP.txt) ----------

@@ -776,3 +776,28 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;margin:0 1px;border:1px so
 .dk-ai{color:var(--acc)}
 @media (max-width:420px){.gen-models{grid-template-columns:1fr}}
 .chat-top:has(.key-btn.on) .skill-hint{display:none}
+/* Kho › Của tôi + Tạo bằng AI (assets.js, giai đoạn 2) */
+.mk{border:1px solid var(--accbd,rgba(209,254,23,.3));border-radius:14px;padding:10px 12px;margin:2px 0 14px;background:rgba(209,254,23,.04)}
+.mk h5{margin:0 0 8px}
+.mk-kind{flex-wrap:wrap;margin-bottom:8px}
+.mk textarea{width:100%;resize:vertical;margin-bottom:6px;font:inherit}
+.mk-go{margin:4px 0 6px;min-height:44px}
+.mk-go:disabled{opacity:.5}
+.mk-err{color:#ff8a8a;font-size:13px;margin:4px 0}
+.mk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.mk-last .mk-it{max-width:220px}
+.mk-it{display:flex;flex-direction:column;gap:4px;padding:5px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06)}
+.mk-prev{display:flex;align-items:center;justify-content:center;aspect-ratio:240/132;border:0;border-radius:9px;background:#000;cursor:pointer;padding:0;overflow:hidden}
+.mk-prev canvas{width:100%;height:100%}
+.mk-prev img{width:62%;height:86%;object-fit:contain}
+.mk-prev img.ic{background:#2b2e33;border-radius:50%;padding:8px;width:auto;height:70%}
+.mk-it small{font-size:12px;font-weight:700;color:var(--tx2);display:flex;justify-content:space-between;gap:4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mk-it small i{font-style:normal;font-weight:500;opacity:.6;font-size:11px}
+.mk-act{display:flex;gap:4px}
+.mk-act .tag{flex:1}
+.acols{display:flex;flex-wrap:wrap;gap:8px}
+.acol{position:relative;width:36px;height:36px;border-radius:10px;overflow:hidden;border:2px solid rgba(255,255,255,.25)}
+.acol input{position:absolute;inset:-6px;width:calc(100% + 12px);height:calc(100% + 12px);border:0;padding:0;cursor:pointer}
+.acol i{position:absolute;right:0;bottom:0;width:10px;height:10px;border-top-left-radius:4px;pointer-events:none}
+.mk-redraw{display:flex;gap:6px}
+.mk-redraw .inp{flex:1;min-width:0}
