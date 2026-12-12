@@ -13,6 +13,7 @@ import {Timeline} from './timeline.js';
 import {Cursor} from './cursor.js';
 import {SKILLS, SKILL_MAP, skillImpl, skillByCmd} from './skills.js';
 import './skill-impl.js';
+import {setAssetUi, bindAssets, minePanel, fillMine, assetInspector, isAssetSticker, textSaveButton} from './assets.js';
 import {autoEdit, askAi, animateOps, aiHealth, TEXT_DENSITY, localKeys, keyLockups, timelinePhrases, numberLockups} from './ai.js';
 import {installCard, canExport} from './install.js';
 import {GENRES, FORMATS, genreOf, migrate, rememberChoice, lastChoice} from './templates.js';
@@ -594,7 +595,7 @@ function renderInspector() {
       <div class="fl"><span>Chuyển động chữ</span><div class="chips">${TEXT_MOTIONS.map(([k, l]) => `<button class="chip-b${(it.motion || 'pop') === k ? ' on' : ''}" data-set="motion" data-v="${k}">${l}</button>`).join('')}</div></div>
       <label class="fl">Cỡ chữ <output>${Math.round((it.size || 1) * 100)}%</output><input type="range" min="0.5" max="1.8" step="0.05" value="${it.size || 1}" data-num="size"></label>
       <div class="fl"><span>Icon động</span><div class="chips">${[['', 'Không'], ...Object.entries(ICONS).map(([k, v]) => [k, v.label])].map(([k, l]) => `<button class="chip-b${(it.icon || '') === k ? ' on' : ''}" data-set="icon" data-v="${k}">${l}</button>`).join('')}</div></div>
-      <p class="hint">Kéo chữ trên khung xem để đổi vị trí. Kéo hai đầu clip trên timeline để đổi lúc hiện / ẩn.</p>`;
+      <p class="hint">Kéo chữ trên khung xem để đổi vị trí. Kéo hai đầu clip trên timeline để đổi lúc hiện / ẩn.</p>${textSaveButton()}`;
   } else if (s?.type === 'broll' && it) {
     const src = p.sources[it.src];
     const others = Object.values(p.sources).filter((x) => x.kind === 'broll');
@@ -623,6 +624,8 @@ function renderInspector() {
       ${it.key !== 'progress' && it.key !== 'confetti' && it.key !== 'leak' ? `<label class="fl">Cỡ <output>${Math.round((it.size || 1) * 100)}%</output><input type="range" min="0.5" max="1.8" step="0.05" value="${it.size || 1}" data-num="size"></label>` : ''}
       ${it.locked ? `<p class="lockn">${icon(I.lock, 15)} Bạn đã sửa tay — AI sẽ không ghi đè chỗ này.</p>` : ''}
       <p class="hint">${['progress', 'confetti', 'leak'].includes(it.key) ? 'Kéo hai đầu clip trên timeline để đổi lúc hiện / ẩn.' : 'Kéo trên khung xem để đổi vị trí. Kéo hai đầu clip trên timeline để đổi lúc hiện / ẩn.'}</p>`;
+  } else if (s?.type === 'sticker' && isAssetSticker(it)) {
+    h = assetInspector(it); // icon / hình / ảnh do AI tạo (assets.js)
   } else if (s?.type === 'sticker' && it) {
     h = `<h4>${it.kind === 'icon' ? 'Icon động' : it.kind === 'anim' ? 'Emoji động' : 'Hình minh hoạ'}${it.label ? ' · ' + esc(it.label) : ''}</h4>
       <div class="stk-prev${it.kind === 'icon' ? ' ic' : ''}" style="${it.kind === 'icon' ? `--c:${it.color || '#2f8cff'}` : ''}"><img src="${it.kind === 'anim' ? `lib/a/${esc(it.key)}.webp` : `lib/${it.kind === 'icon' ? 'i' : 'e'}/${esc(it.key)}.svg`}" alt=""><button class="btn ghost sm" data-act="libReplace">Đổi hình khác</button></div>
@@ -1420,6 +1423,7 @@ const LIB_TABS = [
   ['video', 'Video'],
   ['skill', '✦ Skill'],
   ['gen', '✦ Tạo bằng AI'],
+  ['mine', '✦ Của tôi'],
   ['text', 'Chữ mẫu'],
   ['emoji', 'Hình'],
   ['anim', 'Emoji động'],
@@ -1472,6 +1476,11 @@ function renderMedia() {
   if (tab === 'skill') {
     box.innerHTML = head + skillPanel();
     for (const k of SKILLS) skillImpl(k.key).bind?.(box, ed, {renderMedia, toast});
+    return;
+  }
+  if (tab === 'mine') {
+    box.innerHTML = head + minePanel(); // assets.js: tài nguyên AI tạo + ô Tạo bằng AI
+    fillMine();
     return;
   }
   if (tab === 'gen') {
@@ -2274,6 +2283,8 @@ async function boot() {
   };
   bindSkills();
   bindSlash();
+  setAssetUi({ed, toast, manual, select, renderMedia, renderInspector, openMine: () => ((ed.libTab = 'mine'), openPane('media'), renderMedia())});
+  bindAssets();
   renderKeysBtn();
   ed.cur.dockEl = () => (matchMedia('(max-width: 899px)').matches ? $('#status') : null);
   window.__dv = ed; // để kiểm thử (xem CLAUDE.md)

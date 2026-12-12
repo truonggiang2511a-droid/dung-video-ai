@@ -83,7 +83,7 @@ export const SKILL_MAP = Object.fromEntries(SKILLS.map((s) => [s.key, s]));
 const ALIAS = {mau: 'mau', 'màu': 'mau', color: 'mau', grade: 'mau', phude: 'phude', 'phụđề': 'phude', sub: 'phude', subs: 'phude', chu: 'chu', 'chữ': 'chu', text: 'chu', amthanh: 'amthanh', 'âmthanh': 'amthanh', sfx: 'amthanh', sound: 'amthanh', nhip: 'nhip', 'nhịp': 'nhip', cat: 'nhip', cut: 'nhip', canh: 'canh', 'cảnh': 'canh', broll: 'canh'};
 export function skillByCmd(c) {
   c = String(c || '').toLowerCase().replace(/^\//, '').replace(/[\s-]/g, '');
-  return SKILL_MAP[ALIAS[c] || c] || null;
+  return SKILL_MAP[ALIAS[c] || c] || SKILLS.find((s) => s.cmd === '/' + c || s.alias?.includes(c)) || null;
 }
 
 // phần chạy riêng của từng skill (đăng ký từ file của skill)
