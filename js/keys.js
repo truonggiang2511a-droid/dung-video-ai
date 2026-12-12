@@ -1,3 +1,4 @@
+import {byokCfg, saveByok, clearByok} from './byok.js';
 // KHOÁ API CỦA KHÁCH (9/12, Giang chốt: khách gõ /connect trong ô chat để dán khoá).
 // Khoá chỉ lưu trên máy này (localStorage dv.keys), gửi kèm từng lần gọi qua header x-user-key; máy chủ chỉ chuyển tiếp, không lưu.
 // fal.ai = tạo video + ảnh; OpenAI = tạo ảnh (ưu tiên, Giang chốt) + trợ lý chat; Claude / Gemini = trợ lý chat.
@@ -66,30 +67,32 @@ export function setKey(prov, key, ok) {
   localStorage.setItem(LS, JSON.stringify(o));
 }
 export function delKey(prov) {
+  if (brain() === prov) clearByok();
   const o = load();
   delete o[prov];
-  if (o.brain === prov) delete o.brain;
   localStorage.setItem(LS, JSON.stringify(o));
 }
 export const mask = (k) => (k ? k.slice(0, 4) + '••••' + k.slice(-4) : '');
 export const keyInfo = (prov) => load()[prov] || null;
 
-// trợ lý chat: 'app' = AI của app (mặc định) | anthropic | openai | gemini (khoá của khách)
+// Trợ lý chat dùng khoá của khách = CHUNG kho "AI của tôi" (byok.js, đã lên main 10/12): chọn ở /connect hay ở Cài đặt đều ghi cùng một chỗ.
+// Gemini đi qua cổng OpenAI tương thích của Google.
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai';
+const BRAIN_MODEL = {gemini: 'gemini-flash-latest'};
 export function brain() {
-  const o = load();
-  const b = o.brain;
-  if (b && b !== 'app' && o[b]?.key) return b;
-  return '';
+  const c = byokCfg();
+  if (!c) return '';
+  for (const p of ['anthropic', 'openai', 'gemini']) if (getKey(p) && getKey(p) === c.key) return p;
+  return 'custom'; // khoá gắn ở Cài đặt › AI của tôi, không phải khoá dán ở /connect
 }
 export function setBrain(b) {
-  const o = load();
-  o.brain = b;
-  localStorage.setItem(LS, JSON.stringify(o));
-}
-// header gửi kèm /api/ai khi khách chọn trợ lý bằng khoá của mình
-export function brainHeaders() {
-  const b = brain();
-  return b ? {'x-user-llm': b, 'x-user-key': getKey(b)} : {};
+  if (!b || b === 'app') {
+    if (brain() !== 'custom') clearByok();
+    return;
+  }
+  const key = getKey(b);
+  if (!key) return;
+  saveByok({provider: b === 'anthropic' ? 'anthropic' : 'openai', key, baseURL: b === 'gemini' ? GEMINI_BASE : '', model: BRAIN_MODEL[b] || '', visionModel: BRAIN_MODEL[b] || ''}, true);
 }
 
 export async function checkKey(prov, key) {

@@ -61,16 +61,16 @@ function toast(msg, ms = 4200) {
   clearTimeout(toastT);
   toastT = setTimeout(() => t.classList.remove('on'), ms);
 }
-function dialog({title, body, ok = 'Đồng ý', cancel = 'Huỷ', danger = false}) {
+function dialog({title, body, ok = 'Đồng ý', cancel = 'Huỷ', danger = false, extra = ''}) {
   return new Promise((res) => {
     const d = $('#dlg');
-    d.innerHTML = `<div class="dlg-card" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h3 id="dlgT">${title}</h3><div class="dlg-body">${body}</div><div class="dlg-act">${cancel ? `<button class="btn ghost" data-v="0">${cancel}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" data-v="1">${ok}</button></div></div>`;
+    d.innerHTML = `<div class="dlg-card" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h3 id="dlgT">${title}</h3><div class="dlg-body">${body}</div><div class="dlg-act">${cancel ? `<button class="btn ghost" data-v="0">${cancel}</button>` : ''}${extra ? `<button class="btn ghost" data-v="2">${extra}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" data-v="1">${ok}</button></div></div>`;
     d.hidden = false;
     d.onclick = (e) => {
       const b = e.target.closest('[data-v]');
       if (!b && e.target !== d) return;
       d.hidden = true;
-      res(b ? b.dataset.v === '1' : false);
+      res(b ? (b.dataset.v === '1' ? true : b.dataset.v === '2' ? 'fix' : false) : false);
     };
   });
 }
@@ -325,7 +325,12 @@ async function addFiles(kind, files) {
       toast(`Đang nạp “${esc(f.name)}”…`, 120000);
       let src;
       try {
-        src = await importFile(p, f, kind, (m) => toast(esc(m), 120000));
+        src = await importFile(p, f, kind, (m) => toast(esc(m), 120000), {}, () => {
+          if (ed.p === p) {
+            ed.tl?.render(p);
+            queueSave();
+          }
+        });
       } catch (e) {
         // 1 file lỗi không làm hỏng cả lượt: các file khác vẫn được thêm
         bad.push([f.name, e.message]);
@@ -383,6 +388,8 @@ async function runProxies() {
       px.pct = 0;
       px.left = list.length;
       renderStatus();
+      await new Promise((r) => setTimeout(r, 2500)); // chờ ảnh timeline/trình phát ổn định rồi mới đổi bản xem nhanh — đỡ giật máy lúc vừa tải lên
+      if (ed.p !== p) break;
       const t0 = performance.now();
       try {
         const blob = await ed.getBlob(src.fileKey);
@@ -595,6 +602,7 @@ function renderInspector() {
       <div class="fl"><span>Màu</span><div class="swatches">${COLORS.map((c) => `<button class="sw${it.color === c.hex ? ' on' : ''}" data-set="color" data-v="${c.hex}" style="background:${c.hex}" aria-label="Màu ${c.name}"></button>`).join('')}</div></div>
       <div class="fl"><span>Kiểu chữ</span><div class="chips">${TEXT_STYLES.map(([k, l]) => `<button class="chip-b${(it.style || '3d') === k ? ' on' : ''}" data-set="style" data-v="${k}">${l}</button>`).join('')}</div></div>
       <div class="fl"><span>Chuyển động chữ</span><div class="chips">${TEXT_MOTIONS.map(([k, l]) => `<button class="chip-b${(it.motion || 'pop') === k ? ' on' : ''}" data-set="motion" data-v="${k}">${l}</button>`).join('')}</div></div>
+      <div class="fl"><span>Luồn sau người <small class="fcount">chữ nằm sau lưng người nói</small></span><div class="chips">${[['0', 'Trước người'], ['1', 'Sau người']].map(([k, l]) => `<button class="chip-b${(it.behind ? '1' : '0') === k ? ' on' : ''}" data-set="behind" data-v="${k}">${l}</button>`).join('')}</div></div>
       <label class="fl">Cỡ chữ <output>${Math.round((it.size || 1) * 100)}%</output><input type="range" min="0.5" max="1.8" step="0.05" value="${it.size || 1}" data-num="size"></label>
       <div class="fl"><span>Icon động</span><div class="chips">${[['', 'Không'], ...Object.entries(ICONS).map(([k, v]) => [k, v.label])].map(([k, l]) => `<button class="chip-b${(it.icon || '') === k ? ' on' : ''}" data-set="icon" data-v="${k}">${l}</button>`).join('')}</div></div>
       <p class="hint">Kéo chữ trên khung xem để đổi vị trí. Kéo hai đầu clip trên timeline để đổi lúc hiện / ẩn.</p>${textSaveButton()}`;
@@ -621,6 +629,7 @@ function renderInspector() {
       ${it.key === 'lot' ? `<div class="row2"><label class="fl">Ngang (m)<input data-k="w" inputmode="decimal" value="${esc(String(it.w ?? ''))}" maxlength="6"></label><label class="fl">Dài (m)<input data-k="l" inputmode="decimal" value="${esc(String(it.l ?? ''))}" maxlength="6"></label></div><label class="fl">Diện tích m² (trống = không hiện)<input data-k="area" inputmode="decimal" value="${esc(String(it.area ?? ''))}" maxlength="8"></label>` : ''}
       ${hasItems ? `<label class="fl">Các dòng (mỗi dòng 1 ý, hiện lần lượt)<textarea data-items rows="${Math.max(3, (it.items || []).length + 1)}">${esc((it.items || []).map((x) => x.text).join('\n'))}</textarea></label>` : ''}
       ${it.key === 'chip' ? `<div class="fl"><span>Icon</span><div class="chips">${['', 'doc', 'car', 'house', 'pin', 'ruler', 'tag', 'star', 'check', 'fire', 'bulb', 'heart', 'clock', 'chart'].map((k) => `<button class="chip-b${(it.icon || '') === k ? ' on' : ''}" data-set="icon" data-v="${k}">${k ? ICONS[k].label : 'Không'}</button>`).join('')}</div></div>` : ''}
+      ${it.key === 'bignum' ? `<div class="fl"><span>Luồn sau người <small class="fcount">số nằm sau lưng người nói</small></span><div class="chips">${[['0', 'Trước người'], ['1', 'Sau người']].map(([k, l]) => `<button class="chip-b${(it.behind ? '1' : '0') === k ? ' on' : ''}" data-set="behind" data-v="${k}">${l}</button>`).join('')}</div></div>` : ''}
       ${it.key === 'hook' ? `<div class="fl"><span>Kiểu tiêu đề</span><div class="chips">${HOOK_VARIANTS.map(([k, l]) => `<button class="chip-b${(it.variant || 'band') === k ? ' on' : ''}" data-set="variant" data-v="${k}">${l}</button>`).join('')}</div></div>` : ''}
       <div class="fl"><span>Màu</span><div class="swatches">${['#ffc61a', '#ff2a2a', '#2ad46a', '#2f8cff', '#ff5fb8', '#ffffff', '#f3d27a', '#2fd2ff'].map((c) => `<button class="sw${it.color === c ? ' on' : ''}" data-set="color" data-v="${c}" style="background:${c}" aria-label="Màu ${c}"></button>`).join('')}</div></div>
       ${it.key !== 'progress' && it.key !== 'confetti' && it.key !== 'leak' ? `<label class="fl">Cỡ <output>${Math.round((it.size || 1) * 100)}%</output><input type="range" min="0.5" max="1.8" step="0.05" value="${it.size || 1}" data-num="size"></label>` : ''}
@@ -664,9 +673,10 @@ function renderInspector() {
         <button class="qa" data-act="subs">${icon(I.sub)}<span>Phụ đề</span></button>
       </div>
       <div class="fl"><span>Thể loại video <small class="muted">— AI dựng theo kiểu này</small></span><div class="chips">${Object.entries(GENRES).map(([k, g]) => `<button class="chip-b${p.genre === k ? ' on' : ''}" data-genre="${k}" title="${esc(g.desc)}">${g.label}</button>`).join('')}</div></div>
-      <div class="fl"><span>Phong cách <small class="fcount">${p.pack ? (p.packBy === 'user' ? 'bạn chọn' : 'AI chọn') + ' · ' + esc(PACKS[p.pack]?.name || '') : 'AI chọn khi dựng'}</small></span>
+      <div class="fl"><span>Phong cách <small class="fcount">${packsFor(p.genre).length} mẫu · ${esc(GENRES[p.genre]?.label || '')} · ${p.pack ? (p.packBy === 'user' ? 'bạn chọn' : 'AI chọn') + ' · ' + esc(PACKS[p.pack]?.name || '') : 'AI chọn khi dựng'}</small></span>
         <div class="pk-grid">${packsFor(p.genre).map((x) => `<button class="pk-it${p.pack === x.key ? ' on' : ''}" data-pack="${x.key}" title="${esc(x.desc)}"><canvas width="120" height="${Math.round((120 * H) / W)}" data-pkp="${x.key}"></canvas><small>${esc(x.name)}</small></button>`).join('')}</div>
         ${p.packBy === 'user' ? '<button class="lnk" data-pack="auto">Để AI chọn phong cách</button>' : ''}</div>
+      <button class="btn ghost wide" data-act="byokOpen" style="margin-bottom:12px">AI của tôi — tự gắn khóa Claude / OpenAI</button>
       <div class="fl"><span>Nhịp cắt khoảng lặng <small class="fcount">AI cắt chỗ ngừng nói</small></span><div class="seg">${Object.entries(CUT_PACE).map(([k, v]) => `<button class="${(p.cutPace || 'tight') === k ? 'on' : ''}" data-pace="${k}">${v.label}</button>`).join('')}</div></div>
       <div class="fl"><span>Chữ điểm nhấn <small class="fcount">số liệu, giá, ý chính</small></span><div class="seg">${Object.entries(TEXT_DENSITY).map(([k, v]) => `<button class="${(p.textDensity || 'vua') === k ? 'on' : ''}" data-density="${k}">${v.label}</button>`).join('')}</div></div>
       <div class="fl"><span>Khổ hình</span><div class="fmts">${Object.entries(FORMATS).map(([k, f]) => `<button class="fmt${p.format === k ? ' on' : ''}" data-format="${k}" title="${esc(f.note)}"><i style="aspect-ratio:${f.w}/${f.h}"></i><b>${k}</b><small>${esc(f.note.split(',')[0])}</small></button>`).join('')}</div></div>
@@ -865,6 +875,8 @@ async function act(a, el) {
       return pick('music');
     case 'ai':
       return runAuto();
+    case 'byokOpen':
+      return openUiSettings(relayout);
     case 'addText': {
       const t = newText(ed.player.T, {main: 'CHỮ MỚI', lead: '', locked: true});
       manual(() => p.texts.push(t));
@@ -1464,9 +1476,20 @@ function renderMedia() {
   if (tab === 'fx') {
     const lk = p.look || {};
     const sl = (k, l) => `<label class="fl">${l} <output>${Math.round((lk[k] || 0) * 100)}%</output><input type="range" min="0" max="1" step="0.05" value="${lk[k] || 0}" data-look="${k}"></label>`;
+    const sl2 = (k, l) => {
+      const v = +lk[k] || 0;
+      return `<label class="fl">${l} <output>${v > 0 ? '+' : ''}${Math.round(v * 100)}%</output><input type="range" min="-1" max="1" step="0.05" value="${v}" data-look="${k}"></label>`;
+    };
+    const hexOr = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
     box.innerHTML = `${head}<div class="fx-skill"><span class="skl-ic">🎨</span><p><b>Chỉnh màu chuyên nghiệp</b><small>Tự cân màu từng cảnh cho đều, 12 look điện ảnh, chỉnh tay như phần mềm dựng</small></p><button type="button" class="chip-b acc" data-useskill="mau" data-libtab="skill">Mở</button></div><h5>Màu video</h5><div class="fx-grid">${FILTERS.map(([k, l]) => `<button class="fx-it${(lk.filter || 'none') === k ? ' on' : ''}" data-lookf="${k}"><canvas width="96" height="${Math.round((96 * H) / W)}" data-fxp="${k}"></canvas><small>${l}</small></button>`).join('')}</div>
       ${sl('amt', 'Độ mạnh màu')}
-      <h5>Lớp phủ</h5>${sl('vignette', 'Tối 4 góc')}${sl('grain', 'Hạt phim')}${sl('leak', 'Loé sáng trôi')}
+      <h5>Chỉnh tay</h5>${sl2('exposure', 'Sáng tối')}${sl2('contrast', 'Tương phản')}${sl2('saturation', 'Bão hoà')}${sl2('temp', 'Nóng ↔ lạnh')}${sl2('tint', 'Hồng ↔ xanh lá')}
+      <label class="fl">Màu vùng tối (tô bóng)<input type="color" data-look="lift" value="${hexOr(lk.lift, '#2a3a5f')}"></label>
+      ${sl('liftAmt', 'Độ tô tối')}
+      <label class="fl">Màu vùng sáng (tô sáng)<input type="color" data-look="gain" value="${hexOr(lk.gain, '#ffdf9e')}"></label>
+      ${sl('gainAmt', 'Độ tô sáng')}
+      <button class="lnk" data-lookreset="1">Về mặc định phần chỉnh tay</button>
+      <h5>Lớp phủ</h5>${sl('vignette', 'Tối 4 góc')}${sl('grain', 'Hạt phim')}${sl('leak', 'Lóe sáng trôi')}
       <label class="fl tog"><input type="checkbox" data-look="bars" ${lk.bars ? 'checked' : ''}> Viền điện ảnh (2 dải đen)</label>
       <h5>Chuyển cảnh ở chỗ cắt video chính</h5><div class="chips">${JUMP_TRANS.map(([k, l]) => `<button class="chip-b" data-alljump="${k}">${l}</button>`).join('')}<button class="chip-b" data-alljump="mix">Đa dạng</button></div>
       <p class="hint" style="margin:-4px 0 12px">Áp mỗi ~5 giây một lần, chỗ cắt không bị cảnh phụ che.</p>
@@ -1750,7 +1773,7 @@ function renderVars() {
   if (p?.aiDone && !p.varsSeen) {
     const all = packsFor(p.genre);
     const cur = all.find((x) => x.key === p.pack) || PACKS[p.pack];
-    list = [cur, ...all.filter((x) => x.key !== p.pack)].filter(Boolean).slice(0, 3);
+    list = [cur, ...all.filter((x) => x.key !== p.pack)].filter(Boolean);
   }
   if (list.length < 2 || ed.busy) {
     box.hidden = true;
@@ -1759,7 +1782,7 @@ function renderVars() {
   box.hidden = false;
   const w = 54;
   const hh = Math.round((w * H) / W);
-  box.innerHTML = `<span class="vars-t"><b>Thử phong cách</b><small>bấm để đổi ngay</small></span>${list.map((x, i) => `<button class="var-it${p.pack === x.key ? ' on' : ''}" data-pack="${x.key}"><canvas width="${w * 2}" height="${hh * 2}" data-varc="${x.key}"></canvas><span>${String.fromCharCode(65 + i)} · ${esc(x.name)}</span></button>`).join('')}<button class="var-x" data-pack="close" aria-label="Ẩn phương án">${icon('M6 6l12 12M18 6L6 18', 16)}</button>`;
+  box.innerHTML = `<span class="vars-t"><b>Thử phong cách khác</b><small>bấm mẫu để đổi ngay · muốn dựng lại từ đầu theo mẫu thì bấm nút bên phải</small></span>${list.map((x, i) => `<button class="var-it${p.pack === x.key ? ' on' : ''}" data-pack="${x.key}"><canvas width="${w * 2}" height="${hh * 2}" data-varc="${x.key}"></canvas><span>${String.fromCharCode(65 + i)} · ${esc(x.name)}</span></button>`).join('')}<button class="var-rebuild" data-vars-rebuild>AI dựng lại theo mẫu này</button><button class="var-x" data-pack="close" aria-label="Ẩn phương án">${icon('M6 6l12 12M18 6L6 18', 16)}</button>`;
   const D = duration(p);
   const card = (p.stickers || []).find((s) => s.kind === 'gfx' && ['price', 'slash', 'specs', 'pin', 'hook'].includes(s.key));
   const T = card ? Math.min(D - 0.1, card.start + Math.min(card.dur - 0.2, card.key === 'price' ? (card.land || 1.2) + 0.6 : 1.8)) : Math.min(D * 0.3, 4);
@@ -1944,12 +1967,34 @@ async function openExport() {
   if (!p.main) return;
   ed.player.pause();
   if (!p.approved) {
+    // Chấm điểm bản nháp trước khi duyệt: chữ tràn khung / chồng nhau / chìm nền (không sửa gì, chỉ báo)
+    let score = null;
+    let fixes = [];
+    try {
+      const kt = await import('./kho-tour.js');
+      ({score, fixes} = await kt.scoreDraft(p));
+    } catch (e) {}
+    const fixable = fixes.filter((f) => f.after);
+    const scoreHtml = score === null ? '' : `<p><b>Chấm điểm bản nháp: ${score}/100</b>${fixes.length ? ` — còn ${fixes.length} chỗ nên sửa:` : ' — ổn, không thấy lỗi chữ.'}</p>${fixes.length ? `<ul style="margin:4px 0 8px;padding-left:18px">${fixes.slice(0, 4).map((f) => `<li>${esc(f.say)}</li>`).join('')}</ul>` : ''}`;
     const ok = await dialog({
       title: 'Duyệt bản nháp',
-      body: `<p>Bạn đã xem hết bản xem nhanh và ưng ý chưa?</p><p class="hint">Đồng ý thì app mới dựng file video chất lượng cao. Muốn sửa thêm cứ bấm <b>Xem lại</b>.</p>`,
+      body: `${scoreHtml}<p>Bạn đã xem hết bản xem nhanh và ưng ý chưa?</p><p class="hint">Đồng ý thì app mới dựng file video chất lượng cao. Muốn sửa thêm cứ bấm <b>Xem lại</b>${fixable.length ? ', hoặc <b>Tự sửa giúp tôi</b> để app sửa các chỗ trên' : ''}.</p>`,
       ok: 'Đồng ý, xuất video',
       cancel: 'Xem lại',
+      extra: fixable.length ? 'Tự sửa giúp tôi' : '',
     });
+    if (ok === 'fix') {
+      for (const f of fixable) {
+        try {
+          applyOp(p, {op: 'update', id: f.id, set: f.after});
+        } catch (e) {}
+      }
+      ed.changed(true);
+      toast(`Đã sửa ${fixable.length} chỗ — xem lại bản nháp rồi bấm Xuất lần nữa`);
+      ed.seek(0);
+      ed.player.play();
+      return;
+    }
     if (!ok) {
       ed.seek(0);
       ed.player.play();
@@ -1969,6 +2014,7 @@ async function openExport() {
   d.innerHTML = `<div class="dlg-card"><h3>Xuất video</h3>
     <div class="fl"><span>Chất lượng</span><div class="seg" id="xres"><button data-r="720">720p · nhẹ</button><button class="on" data-r="1080">1080p · nét</button></div></div>
     <p class="hint">Video dài ${fmt(D)}. Dựng ngay trên máy bạn — giữ màn hình sáng, không chuyển app trong lúc dựng.</p>
+    <label class="fl tog"><input type="checkbox" id="xnorm" ${p.loudNorm === false ? '' : 'checked'}> Chuẩn hoá âm lượng −14 LUFS (đề xuất bật — đăng TikTok/Reels không bị hạ tiếng)</label>
     <div class="dlg-act"><button class="btn ghost" data-x="close">Để sau</button><button class="btn primary" data-x="go">Bắt đầu xuất</button></div></div>`;
   let res = 1080;
   d.querySelector('#xres').onclick = (e) => {
@@ -1976,6 +2022,12 @@ async function openExport() {
     if (!b) return;
     res = +b.dataset.r;
     $$('#xres button').forEach((x) => x.classList.toggle('on', x === b));
+  };
+  d.onchange = (e) => {
+    if (e.target.id === 'xnorm') {
+      p.loudNorm = e.target.checked;
+      queueSave();
+    }
   };
   d.onclick = async (e) => {
     const x = e.target.closest('[data-x]')?.dataset.x;
@@ -2045,6 +2097,7 @@ async function doExport(res) {
   d.innerHTML = `<div class="dlg-card"><h3>${icon(I.check, 20)} Video đã xong</h3>
     <video src="${url}" controls playsinline class="xvid"></video>
     <p class="hint">${(blob.size / 1048576).toFixed(1).replace('.', ',')} MB · dựng trong ${secs} giây</p>
+    ${blob.loud && blob.loud.from != null && blob.loud.to != null ? `<p class="hint">Âm lượng: ${blob.loud.from.toFixed(1).replace('.', ',')} LUFS → ${blob.loud.to.toFixed(1).replace('.', ',')} LUFS (chuẩn −14)</p>` : ''}
     <div class="dlg-act">${canShare ? '<button class="btn ghost" data-x="share">Chia sẻ / Lưu vào Ảnh</button>' : ''}<a class="btn primary" href="${url}" download="${esc(name)}">Tải về máy</a></div>
     <button class="btn ghost wide" data-x="close">Đóng</button></div>`;
   d.onclick = async (e) => {
@@ -2232,7 +2285,11 @@ async function boot() {
     $('#btnPlay').setAttribute('aria-label', on ? 'Tạm dừng' : 'Phát');
   };
   ed.player.onEnd = () => renderStatus();
-  ed.player.onNeedProxy = () => toast(`Đang tạo bản xem nhanh (${Math.round(px.pct * 100)}%) — xong là phát mượt. Trong lúc chờ vẫn tua xem từng khung, AI dựng được ngay.`, 4000);
+  ed.player.onNeedProxy = () => {
+    const s = ed.p?.main && ed.p.sources[ed.p.main.src];
+    if (s?.proxy === 'fail') return toast('Bản xem nhanh tạo không được — vẫn tua xem từng khung và AI dựng được ngay. Bấm “Sửa video” ở thanh trạng thái để đổi định dạng và phát bình thường.', 6000);
+    return toast(`Đang tạo bản xem nhanh (${Math.round(px.pct * 100)}%) — xong là phát mượt. Trong lúc chờ vẫn tua xem từng khung, AI dựng được ngay.`, 4000);
+  };
   ed.player.onMainError = () => {
     ed.mainBad = true;
     renderStatus();
@@ -2313,6 +2370,11 @@ async function boot() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('[data-act]');
     if (a) act(a.dataset.act, a);
+    const rb = e.target.closest('#vars [data-vars-rebuild]');
+    if (rb) {
+      ed.p.packBy = 'user'; // giữ mẫu khách đang chọn, dựng lại toàn bộ theo mẫu đó
+      return runAuto();
+    }
     const vp = e.target.closest('#vars [data-pack]');
     if (vp) return pickPack(vp.dataset.pack);
     const hg = e.target.closest('[data-hgenre]');
@@ -2384,6 +2446,8 @@ async function boot() {
     if (as) insertSfx(as.dataset.addsfx);
     const tp = e.target.closest('[data-preset]');
     if (tp) insertPreset(+tp.dataset.preset);
+    const lr = e.target.closest('[data-lookreset]');
+    if (lr) setLook({temp: 0, tint: 0, exposure: 0, contrast: 0, saturation: 0, liftAmt: 0, gainAmt: 0});
     const lf = e.target.closest('[data-lookf]');
     if (lf) setLook({filter: lf.dataset.lookf});
     const aj = e.target.closest('[data-alljump]');
@@ -2426,9 +2490,9 @@ async function boot() {
     if (lk) {
       const p = ed.p;
       if (!lookPushed) ed.history.push(p), (lookPushed = true);
-      p.look = {...(p.look || {}), [lk]: e.target.type === 'checkbox' ? e.target.checked : +e.target.value, by: 'user'};
+      p.look = {...(p.look || {}), [lk]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'color' ? e.target.value : +e.target.value, by: 'user'};
       const o = e.target.closest('label')?.querySelector('output');
-      if (o) o.textContent = Math.round(+e.target.value * 100) + '%';
+      if (o && e.target.type !== 'color') o.textContent = Math.round(+e.target.value * 100) + '%';
       p._rev++;
       ed.player.dirty = true;
       queueSave();
@@ -2608,8 +2672,8 @@ function openKeys(msg = '') {
     <p class="key-msg" id="keyMsg" aria-live="polite">${msg}</p>
     <div class="kp-list">${PROVIDERS.map(row).join('')}</div>
     <h5>Trợ lý chat dùng</h5>
-    <div class="seg kp-brain"><button type="button" class="${!b ? 'on' : ''}" data-brain="app">AI của app</button>${PROVIDERS.filter((x) => x.brain).map((x) => `<button type="button" class="${b === x.key ? 'on' : ''}" data-brain="${x.key}" ${hasKey(x.key) ? '' : 'disabled title="Chưa có khoá"'}>${esc(x.name.split(' ')[0])}</button>`).join('')}</div>
-    <p class="hint">Trợ lý chat đọc dự án + kho hình của app để sửa video theo lời bạn, và đề xuất tạo cảnh bằng AI khi kho không có.</p>
+    <div class="seg kp-brain"><button type="button" class="${!b ? 'on' : ''}" data-brain="app">AI của app</button>${PROVIDERS.filter((x) => x.brain).map((x) => `<button type="button" class="${b === x.key ? 'on' : ''}" data-brain="${x.key}" ${hasKey(x.key) ? '' : 'disabled title="Chưa có khoá"'}>${esc(x.name.split(' ')[0])}</button>`).join('')}${b === 'custom' ? '<button type="button" class="on" disabled>Khoá ở Cài đặt</button>' : ''}</div>
+    <p class="hint">Trợ lý chat đọc dự án + kho hình của app để sửa video theo lời bạn, và đề xuất tạo cảnh bằng AI khi kho không có. Chọn ở đây cũng là mục “AI của tôi” trong Cài đặt.</p>
     <div class="dlg-act"><button type="button" class="btn primary" data-close>Xong</button></div>
   </div>`;
   d.hidden = false;

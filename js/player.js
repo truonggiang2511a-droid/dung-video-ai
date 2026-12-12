@@ -4,7 +4,7 @@
 //  - HÌNH chạy theo tiếng: 2 thẻ <video> cho video chính, thẻ rảnh luôn tua sẵn tới đầu đoạn kế tiếp → tới chỗ cắt chỉ việc đổi thẻ
 //  - Video chưa kịp ra hình thì GIỮ khung cuối (không bao giờ vẽ khung xám), cảnh phụ được tua sẵn trước 2 giây
 //  - Chưa giải mã xong tiếng / máy không cho Web Audio → dùng tiếng của thẻ video, đồng hồ dừng chờ khi video đang tua (không nhảy cóc lời)
-import {W, H, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime, brollRate} from './render.js';
+import {W, H, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime, brollRate, hasBehindAt} from './render.js';
 import {sfxBuffer} from './sfx.js';
 import {onStickerLoad} from './library.js';
 import {ensureProjectFonts} from './fonts.js';
@@ -83,8 +83,8 @@ async function decodePreviewAudio(blob) {
   const track = await input.getPrimaryAudioTrack();
   if (!track) return null;
   if (!(await track.canDecode())) {
-    const {decodeWhole} = await import('./media.js');
-    return decodeWhole(blob, PREVIEW_RATE);
+    const {decodeWholeAdaptive} = await import('./media.js');
+    return decodeWholeAdaptive(blob, PREVIEW_RATE);
   }
   const total = await input.computeDuration();
   const out = new Float32Array(Math.ceil(total * PREVIEW_RATE) + PREVIEW_RATE);
@@ -185,7 +185,7 @@ export class Player {
     this.getBlob = getBlob;
     for (const [id, src] of Object.entries(p.sources)) {
       if (this.urls[id]) continue;
-      if (src.proxy === 'pending' && src.kind !== 'music') {
+      if ((src.proxy === 'pending' || src.proxy === 'fail') && src.kind !== 'music') {
         // trình duyệt không phát được file gốc, bản xem nhanh đang đổi chạy nền → khung tĩnh giải mã từng khung
         const blob = await getBlob(src.fileKey);
         if (!blob || this.urls[id]) continue;
@@ -805,7 +805,7 @@ export class Player {
       this.dirty = true;
       return;
     }
-    this.boxes = drawFrame(g, this.p, this.T, fr);
+    this.boxes = drawFrame(g, this.p, this.T, fr, this._matteOpt(fr));
     if (this.highlight) {
       const b = this.boxes.find((x) => x.id === this.highlight);
       if (b) {
@@ -818,6 +818,38 @@ export class Player {
         g.restore();
       }
     }
+  }
+
+  // chữ "luồn sau người" lúc xem nhanh: tách nền CHẠY NGẦM (không chặn phát), khung cũ giữ tới khi có khung mới.
+  // Công tắc p.mattePreview = false (máy yếu) → bỏ hẳn.
+  _matteOpt(fr) {
+    if (this.p.mattePreview === false) return undefined;
+    if (!hasBehindAt(this.p, this.T) || !fr?.main) return undefined;
+    const at = srcAt(this.p, this.T);
+    const key = at ? at.t.toFixed(1) : this.T.toFixed(1);
+    this._matteCache ||= new Map();
+    if (this._matteCache.has(key)) {
+      fr.matte = this._matteCache.get(key); // mask phải nằm trong frames (đối số 4) — drawFrame đọc frames.matte
+      return undefined;
+    }
+    if (!this._matteBusy) {
+      this._matteBusy = true;
+      const img = fr.main.img;
+      import('./matte.js')
+        .then((m) => m.segmentPerson(img))
+        .then((c) => {
+          if (c) {
+            this._matteCache.set(key, c);
+            if (this._matteCache.size > 12) this._matteCache.delete(this._matteCache.keys().next().value);
+          }
+          this._matteBusy = false;
+          this.dirty = true;
+        })
+        .catch(() => {
+          this._matteBusy = false;
+        });
+    }
+    return {mattePending: true};
   }
 
   _message(a, b) {

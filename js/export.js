@@ -1,6 +1,6 @@
 // Xuất MP4 ngay trên máy khách: vẽ từng khung bằng render.js → mã hoá WebCodecs → ghép MP4 bằng Mediabunny + AAC WebAssembly.
 // Máy không có bộ mã hoá video (iPhone quá cũ) → quay thời gian thực bằng MediaRecorder.
-import {W, H, FPS, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime} from './render.js';
+import {W, H, FPS, drawFrame, duration, srcAt, activeBrolls, segStarts, setFormat, brollTime, hasBehindAt} from './render.js';
 import {sfxBuffer} from './sfx.js';
 import {preloadStickers} from './library.js';
 import {ensureProjectFonts} from './fonts.js';
@@ -96,13 +96,24 @@ export async function exportVideo(p, getBlob, {res = 1080, onProgress, signal} =
   await ensureProjectFonts(p);
   // âm thanh: ghép lời nói theo các đoạn giữ lại + nhạc nền + hiệu ứng âm thanh
   onProgress?.(0, 'Chuẩn bị âm thanh');
-  const audio = await buildAudio(p, getBlob, m, D);
+  const audioRes = await buildAudioMixed(p, getBlob, m, D);
+  const audio = audioRes.buf;
+  const loud = audioRes.loud;
   let as = null;
   if (audio) {
     as = new m.AudioBufferSource({codec: 'aac', bitrate: 160000});
     out.addAudioTrack(as);
   }
   await out.start();
+
+  // chữ "luồn sau người": chỉ nạp bộ tách nền khi dự án thật sự bật behind (tiết kiệm, không tải thừa)
+  let segmentPerson = null;
+  if ((p.texts || []).some((x) => x.behind) || (p.stickers || []).some((x) => x.kind === 'gfx' && x.key === 'bignum' && x.behind)) {
+    try {
+      ({segmentPerson} = await import('./matte.js'));
+    } catch {}
+  }
+  let matteCache = null;
 
   for (let i = 0; i < N; i++) {
     if (signal?.aborted) {
@@ -121,6 +132,18 @@ export async function exportVideo(p, getBlob, {res = 1080, onProgress, signal} =
       if (key === 'main') fr.main = f;
       else fr.broll[id] = f;
     }
+    // tách người cho khung này nếu cần (đệm theo giây nguồn — zoom/xoay vẫn khớp vì mask phủ cùng cách)
+    if (segmentPerson && fr.main && hasBehindAt(p, i / FPS)) {
+      const at = srcAt(p, i / FPS);
+      const mk = at ? at.t.toFixed(2) : String(i);
+      matteCache ||= new Map();
+      if (!matteCache.has(mk)) {
+        matteCache.set(mk, await segmentPerson(fr.main.img));
+        if (matteCache.size > 90) matteCache.clear();
+      }
+      const mt = matteCache.get(mk);
+      if (mt) fr.matte = mt;
+    }
     ctx.setTransform(w / W, 0, 0, h / H, 0, 0);
     drawFrame(ctx, p, i / FPS, fr, {export: true}); // export: chỉnh màu luôn dùng WebGL (máy WebGL chạy phần mềm thì xem nhanh dùng bộ lọc canvas)
     await vs.add(i / FPS, 1 / FPS);
@@ -132,10 +155,168 @@ export async function exportVideo(p, getBlob, {res = 1080, onProgress, signal} =
   }
   await out.finalize();
   onProgress?.(1, 'Xong');
-  return new Blob([target.buffer], {type: 'video/mp4'});
+  const blobOut = new Blob([target.buffer], {type: 'video/mp4'});
+  // Giữ nguyên Blob mà main.js đang đọc (.size/.type/createObjectURL), chỉ gắn thêm thông tin loudness.
+  try {
+    blobOut.loud = loud;
+    if (blobOut.loud !== loud) Object.defineProperty(blobOut, 'loud', {value: loud});
+  } catch (e) {
+    try { Object.defineProperty(blobOut, 'loud', {value: loud}); } catch {}
+  }
+  return blobOut;
 }
 
-async function buildAudio(p, getBlob, m, D) {
+// Hệ số K-weighting BS.1770: đúng chuẩn ở 48 kHz, sr khác tính lại bằng công thức RBJ tương đương.
+function kWeightingCoeffs(sr) {
+  if (sr === 48000) {
+    return {
+      shelf: {b0: 1.53512485958697, b1: -2.69169618940638, b2: 1.19839281085285, a1: -1.69065929318241, a2: 0.73248077421585},
+      hp: {b0: 1, b1: -2, b2: 1, a1: -1.99004745483398, a2: 0.99007225036621},
+    };
+  }
+  const shelfF = (f0, gainDb, q) => {
+    const A = Math.pow(10, gainDb / 40);
+    const w = 2 * Math.PI * f0 / sr;
+    const alpha = Math.sin(w) / (2 * q);
+    const cos = Math.cos(w);
+    const sq = Math.sqrt(A);
+    const b0 = A * ((A + 1) + (A - 1) * cos + 2 * sq * alpha);
+    const b1 = -2 * A * ((A - 1) + (A + 1) * cos);
+    const b2 = A * ((A + 1) + (A - 1) * cos - 2 * sq * alpha);
+    const a0 = (A + 1) - (A - 1) * cos + 2 * sq * alpha;
+    const a1 = 2 * ((A - 1) - (A + 1) * cos);
+    const a2 = (A + 1) - (A - 1) * cos - 2 * sq * alpha;
+    return {b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0};
+  };
+  const hpF = (f0, q) => {
+    const w = 2 * Math.PI * f0 / sr;
+    const alpha = Math.sin(w) / (2 * q);
+    const cos = Math.cos(w);
+    const b0 = (1 + cos) / 2;
+    const b1 = -(1 + cos);
+    const b2 = (1 + cos) / 2;
+    const a0 = 1 + alpha;
+    const a1 = -2 * cos;
+    const a2 = 1 - alpha;
+    return {b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0};
+  };
+  return {
+    shelf: shelfF(1681.974450955533, 3.99984385397, 0.707175236955419),
+    hp: hpF(38.13547087602444, 0.5003270373238773),
+  };
+}
+
+// Đo loudness tích hợp BS.1770 rút gọn (LUFS): K-weighting, khối 400 ms / bước 100 ms,
+// cổng tuyệt đối -70 LUFS rồi cổng tương đối -10 LU. Im lặng hẳn -> null.
+export function measureLoudness(L, R, sr) {
+  if (!L || !sr || sr <= 0) return null;
+  const hasR = !!(R && R.length > 0);
+  const n = hasR ? Math.min(L.length, R.length) : L.length;
+  if (n <= 0) return null;
+  const {shelf, hp} = kWeightingCoeffs(sr);
+  // Năng lượng trung bình cộng 2 kênh; hằng số này = -0.691 + 10*log10(2) của BS.1770 (tổng 2 kênh).
+  const OFFSET = -0.691 + 10 * Math.log10(2);
+  const hopLen = Math.max(1, Math.round(0.1 * sr));
+  const blockLen = Math.max(hopLen, Math.round(0.4 * sr));
+  const hopPow = []; // năng lượng bình phương trung bình của từng bước 100 ms
+  let curPow = 0;
+  let curCount = 0;
+  let totalPow = 0;
+  let sx1 = 0, sx2 = 0, sy1 = 0, sy2 = 0, hx1 = 0, hx2 = 0, hy1 = 0, hy2 = 0;
+  let tx1 = 0, tx2 = 0, ty1 = 0, ty2 = 0, ux1 = 0, ux2 = 0, uy1 = 0, uy2 = 0;
+  for (let j = 0; j < n; j++) {
+    let x = L[j];
+    let y = shelf.b0 * x + shelf.b1 * sx1 + shelf.b2 * sx2 - shelf.a1 * sy1 - shelf.a2 * sy2;
+    sx2 = sx1; sx1 = x; sy2 = sy1; sy1 = y;
+    x = y;
+    y = hp.b0 * x + hp.b1 * hx1 + hp.b2 * hx2 - hp.a1 * hy1 - hp.a2 * hy2;
+    hx2 = hx1; hx1 = x; hy2 = hy1; hy1 = y;
+    const pL = y * y;
+    let p = pL;
+    if (hasR) {
+      x = R[j];
+      y = shelf.b0 * x + shelf.b1 * tx1 + shelf.b2 * tx2 - shelf.a1 * ty1 - shelf.a2 * ty2;
+      tx2 = tx1; tx1 = x; ty2 = ty1; ty1 = y;
+      x = y;
+      y = hp.b0 * x + hp.b1 * ux1 + hp.b2 * ux2 - hp.a1 * uy1 - hp.a2 * uy2;
+      ux2 = ux1; ux1 = x; uy2 = uy1; uy1 = y;
+      p = (pL + y * y) / 2;
+    }
+    curPow += p;
+    totalPow += p;
+    if (++curCount === hopLen) {
+      hopPow.push(curPow / hopLen);
+      curPow = 0;
+      curCount = 0;
+    }
+  }
+  const energies = [];
+  if (n < blockLen) {
+    if (totalPow > 0) energies.push(totalPow / n);
+  } else {
+    const hopsPerBlock = Math.round(blockLen / hopLen);
+    for (let s = 0; s + hopsPerBlock <= hopPow.length; s++) {
+      let sum = 0;
+      for (let k = 0; k < hopsPerBlock; k++) sum += hopPow[s + k];
+      energies.push(sum / hopsPerBlock);
+    }
+  }
+  const loudOf = (e) => (e > 0 ? 10 * Math.log10(e) + OFFSET : -Infinity);
+  const absGated = energies.filter((e) => loudOf(e) > -70);
+  if (!absGated.length) return null;
+  const prelim = loudOf(absGated.reduce((a, e) => a + e, 0) / absGated.length);
+  if (!Number.isFinite(prelim)) return null;
+  const relThresh = prelim - 10;
+  const relGated = absGated.filter((e) => loudOf(e) > relThresh);
+  if (!relGated.length) return prelim;
+  const out = loudOf(relGated.reduce((a, e) => a + e, 0) / relGated.length);
+  return Number.isFinite(out) ? out : null;
+}
+
+// Limiter mềm nhìn trước ~5 ms, trần 0.89 (≈ -1 dB): đỉnh trong cửa sổ nhìn trước quyết gain mục tiêu,
+// đường bao attack ~0,25 ms (đủ mượt, và kịp giảm hẳn trong 5 ms nhìn trước) / release ~50 ms, tín hiệu trễ đúng độ dài nhìn trước nên gain đã giảm trước đỉnh.
+function applySoftLimiter(L, R, len, sr, ceiling = 0.89) {
+  const look = Math.max(1, Math.round(0.005 * sr));
+  const attack = 1 - Math.exp(-1 / (0.00025 * sr));
+  const release = 1 - Math.exp(-1 / (0.05 * sr));
+  const ringL = new Float32Array(look);
+  const ringR = new Float32Array(look);
+  let head = 0;
+  let envGain = 1;
+  const dqVal = [];
+  const dqIdx = [];
+  let dqHead = 0;
+  for (let j = 0; j < len + look; j++) {
+    const curL = j < len ? L[j] : 0;
+    const curR = j < len ? R[j] : 0;
+    const peak = Math.max(Math.abs(curL), Math.abs(curR));
+    while (dqVal.length > dqHead && dqVal[dqVal.length - 1] <= peak) {
+      dqVal.pop();
+      dqIdx.pop();
+    }
+    dqVal.push(peak);
+    dqIdx.push(j);
+    while (dqHead < dqIdx.length && dqIdx[dqHead] < j - look) dqHead++;
+    if (dqHead > 1024) {
+      dqVal.splice(0, dqHead);
+      dqIdx.splice(0, dqHead);
+      dqHead = 0;
+    }
+    const winPeak = dqHead < dqVal.length ? dqVal[dqHead] : 0;
+    const target = winPeak > ceiling ? ceiling / winPeak : 1;
+    envGain += (target - envGain) * (target < envGain ? attack : release);
+    if (j >= look) {
+      const o = j - look;
+      L[o] = ringL[head] * envGain;
+      R[o] = ringR[head] * envGain;
+    }
+    ringL[head] = curL;
+    ringR[head] = curR;
+    head = (head + 1) % look;
+  }
+}
+
+async function buildAudioMixed(p, getBlob, m, D) {
   const src = p.sources[p.main.src];
   const input = new m.Input({source: new m.BlobSource(await getBlob(src.fileKey)), formats: m.ALL_FORMATS});
   const track = await input.getPrimaryAudioTrack();
@@ -237,16 +418,42 @@ async function buildAudio(p, getBlob, m, D) {
     }
   }
   const len = Math.ceil(D * sr);
-  // chống vỡ tiếng khi cộng nhiều lớp
-  for (let j = 0; j < len; j++) {
-    if (L[j] > 1) L[j] = 1;
-    else if (L[j] < -1) L[j] = -1;
-    if (R[j] > 1) R[j] = 1;
-    else if (R[j] < -1) R[j] = -1;
+  let loud = {from: null, to: null};
+  if (p.loudNorm !== false) {
+    // Chuẩn hoá về -14 LUFS (mặc định bật; p.loudNorm === false giữ hành vi cắt cứng cũ).
+    const from = measureLoudness(L.subarray(0, len), R.subarray(0, len), sr);
+    if (from == null) {
+      applySoftLimiter(L, R, len, sr);
+    } else {
+      const gainDb = Math.max(-24, Math.min(12, -14 - from));
+      const g = Math.pow(10, gainDb / 20);
+      for (let j = 0; j < len; j++) {
+        L[j] *= g;
+        R[j] *= g;
+      }
+      applySoftLimiter(L, R, len, sr);
+      const to = measureLoudness(L.subarray(0, len), R.subarray(0, len), sr);
+      loud = {from, to};
+    }
+  } else {
+    // Tắt chuẩn hoá: giữ nguyên cách cũ — cắt cứng [-1, 1] chống vỡ tiếng khi cộng nhiều lớp.
+    for (let j = 0; j < len; j++) {
+      if (L[j] > 1) L[j] = 1;
+      else if (L[j] < -1) L[j] = -1;
+      if (R[j] > 1) R[j] = 1;
+      else if (R[j] < -1) R[j] = -1;
+    }
   }
   const buf = new AudioBuffer({length: len, numberOfChannels: 2, sampleRate: sr});
   buf.copyToChannel(L.subarray(0, len), 0);
   buf.copyToChannel(R.subarray(0, len), 1);
+  return {buf, loud};
+}
+
+// Tương thích: chỗ nào chỉ cần AudioBuffer thì vẫn nhận đúng AudioBuffer như trước (kèm .loud nếu gắn được).
+async function buildAudio(p, getBlob, m, D) {
+  const {buf, loud} = await buildAudioMixed(p, getBlob, m, D);
+  try { buf.loud = loud; } catch {}
   return buf;
 }
 

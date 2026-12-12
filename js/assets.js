@@ -3,9 +3,10 @@
 //  • Icon / hình minh hoạ → sticker kind 'svg' (asset-core.js: lọc SVG an toàn, đổi màu = dựng lại ảnh đệm 1 lần).
 //  • Ảnh minh hoạ → sticker kind 'uimg' (OpenAI gpt-image, nền trong suốt, KHOÁ CỦA KHÁCH; ảnh lưu IndexedDB).
 //  • Tất cả lưu vào Kho › “Của tôi” (dùng lại ở dự án khác trên máy này).
-// Gọi AI: /api/ai mode 'make' (worker.js) — khoá AI của khách nếu có (brainHeaders), không thì AI của app.
+// Gọi AI: /api/ai mode 'make' (worker.js) — khoá AI của khách nếu có (byok trong thân yêu cầu), không thì AI của app.
 // Skill 'taonguyen' (/tao): chat “tạo icon ngôi nhà màu cam” → AI trả op make → app tạo + chèn.
-import {brainHeaders, hasKey, getKey} from './keys.js';
+import {hasKey, getKey} from './keys.js';
+import {byokCfg, byokReady} from './byok.js';
 import {registerSkill} from './skills.js';
 import {FONTS, TEXT_STYLES, TEXT_MOTIONS, COLORS, ICONS, drawFrame, W, H, duration} from './render.js';
 import {MOTIONS} from './library.js';
@@ -41,7 +42,7 @@ const IDEAS = {
 async function callMake(body) {
   let r;
   try {
-    r = await fetch('api/ai', {method: 'POST', headers: {'content-type': 'application/json', ...brainHeaders()}, body: JSON.stringify({mode: 'make', ...body})});
+    r = await fetch('api/ai', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({mode: 'make', ...body, ...(byokCfg() ? {byok: byokCfg()} : {})})});
   } catch (e) {
     throw new Error('Không gọi được máy chủ AI — kiểm tra mạng');
   }
@@ -164,7 +165,7 @@ const st = {kind: 'icon', prompt: '', busy: false, msg: '', err: '', last: null,
 let mineList = [];
 export function minePanel() {
   const busy = st.busy;
-  const cost = st.kind === 'uimg' ? `Tốn tiền khoá OpenAI của bạn (~0,05 USD/ảnh)${hasKey('openai') ? '' : ' — <b>chưa có khoá</b>, gõ /connect'}` : `Dùng ${Object.keys(brainHeaders()).length ? 'AI của bạn' : 'AI của app'} — vài phần nghìn USD/lần`;
+  const cost = st.kind === 'uimg' ? `Tốn tiền khoá OpenAI của bạn (~0,05 USD/ảnh)${hasKey('openai') ? '' : ' — <b>chưa có khoá</b>, gõ /connect'}` : `Dùng ${byokReady() ? 'AI của bạn' : 'AI của app'} — vài phần nghìn USD/lần`;
   return `<section class="mk">
     <h5>✦ Tạo bằng AI</h5>
     <div class="seg mk-kind">${MK_KINDS.map(([k, l]) => `<button class="${st.kind === k ? 'on' : ''}" data-mkkind="${k}">${l}</button>`).join('')}</div>
