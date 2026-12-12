@@ -78,6 +78,8 @@ globalThis.fetch = async (input, init = {}) => {
       log.push(['openai-chat', b.model, b.messages?.[1]?.content?.slice(0, 60)]);
       const fk = fakeAi(b.messages?.[0]?.content || '', b.messages?.[1]?.content || '');
       if (fk) return J({choices: [{message: {content: JSON.stringify(fk)}}]});
+      const scripted = brainReply(b.messages?.[0]?.content || '', b.messages?.[1]?.content || '');
+      if (scripted) return J({choices: [{message: {content: JSON.stringify(scripted)}}]});
       const ops = [
         {op: 'find', kind: 'emoji', q: 'ngôi nhà', start: 3, dur: 2.5},
         {op: 'gen', kind: 'video', prompt: 'Aerial night city skyline, light trails, slow camera pan', dur: 4, start: 6},
@@ -87,6 +89,39 @@ globalThis.fetch = async (input, init = {}) => {
   }
   return J({error: 'mạng ngoài bị chặn trong kiểm thử: ' + u.hostname}, 599);
 };
+// GIẢ AI cho BỘ NÃO APP (test/brain.cjs): trả op "app" / câu trả lời theo câu khách nhắn — đọc project + project.app thật app gửi lên
+function brainReply(sys, user) {
+  if (!user.startsWith('Chế độ: edit')) return user.startsWith('Lời người nói') ? {items: []} : null;
+  const q = (user.match(/Khách nhờ: "([\s\S]*?)"\n/) || [])[1] || '';
+  let proj = {};
+  try {
+    proj = JSON.parse(user.slice(user.indexOf('Dự án:\n') + 7));
+  } catch (e) {}
+  const app = proj.app || {};
+  log.push(['brain', q, 'app:' + !!proj.app, 'rules:' + sys.includes('"op":"app"'), 'skill:' + (sys.match(/SKILL ĐANG BẬT: ([^.]+)/) || [])[1]]);
+  const R = (reply, ops = []) => ({note: 'giả', reply, ops});
+  if (/mở giúp mình phần âm thanh/.test(q)) return R('Mình mở Kho › Âm thanh cho bạn.', [{op: 'app', do: 'open', pane: 'media', tab: 'sfx'}]);
+  if (/video hình vuông/.test(q)) return R('Đã đổi sang khổ vuông 1:1.', [{op: 'app', do: 'format', key: '1:1'}]);
+  if (/video này nói về món ăn/.test(q)) return R('Đổi thể loại sang Ẩm thực.', [{op: 'app', do: 'genre', key: 'amthuc'}]);
+  if (/cho mình xem đoạn giây 5/.test(q)) return R('Tua tới 0:05 và phát.', [{op: 'app', do: 'seek', t: 5}, {op: 'app', do: 'play'}]);
+  if (/mình muốn tải video về máy/.test(q)) return R('Mình mở hộp Xuất video, bạn bấm Bắt đầu xuất nhé.', [{op: 'app', do: 'export'}]);
+  if (/làm lại toàn bộ video/.test(q)) return R('Mình sẽ dựng lại từ đầu — bạn xác nhận nhé.', [{op: 'app', do: 'auto'}]);
+  if (/ok duyệt đi/.test(q)) return R('Bạn xác nhận duyệt nhé.', [{op: 'app', do: 'approve'}]);
+  if (/bật cái chỉnh màu/.test(q)) return R('Đã gọi skill Chỉnh màu.', [{op: 'app', do: 'skill', key: 'mau'}]);
+  if (/mình muốn tạo cảnh hoàng hôn/.test(q)) return R('Mở Tạo bằng AI với mô tả điền sẵn.', [{op: 'app', do: 'gen', kind: 'video', prompt: 'Golden sunset over the sea, slow aerial camera', dur: 5}]);
+  if (/có mấy cảnh phụ/.test(q)) return R(`Video dài ${proj.duration} giây, có ${proj.broll?.length ?? 0} cú cảnh phụ. Skill đang bật: ${app.skill || 'không'}; trợ lý: ${app.keys?.chat}; ${app.approved ? 'đã duyệt' : 'chưa duyệt'}.`);
+  if (/skill nào chỉnh màu/.test(q)) {
+    const k = (app.skills || []).find((x) => x.key === 'mau');
+    return R(`Dùng skill ${k?.name} — gõ ${k?.cmd} trong ô chat.`);
+  }
+  if (/video hơi tối/.test(q)) {
+    if (/CHỈNH MÀU/.test(sys)) return R('Skill Chỉnh màu: mình tăng sáng nhẹ, mở vùng tối.', [{op: 'grade', set: {exposure: 0.12, shadows: 0.15}, say: 'sáng hơn'}, {op: 'look', set: {filter: 'bright', amt: 0.4}}]);
+    return R('Mình dùng skill Chỉnh màu cho việc này.', [{op: 'app', do: 'skill', key: 'mau', auto: true}]);
+  }
+  if (/phụ đề to hơn chút/.test(q))
+    return R('Mình dùng skill Phụ đề: phụ đề to hơn.', [{op: 'app', do: 'skill', key: 'phude', auto: true}, {op: 'subs', set: {on: true, size: 1.2}}, {op: 'add', list: 'texts', item: {start: 1, dur: 3, main: 'NGOÀI PHẠM VI'}}]);
+  return null;
+}
 // AI của app GIẢ (Workers AI) — bật bằng APP_AI=1 để thử đường không có khoá khách
 const env = {ASSETS: {fetch: async () => new Response('x')}};
 if (process.env.APP_AI)
